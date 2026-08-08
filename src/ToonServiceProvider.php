@@ -1,151 +1,129 @@
 <?php
 
+declare(strict_types=1);
+
 namespace DigitalCoreHub\Toon;
 
+use Barryvdh\Debugbar\LaravelDebugbar;
 use DigitalCoreHub\Toon\Blade\ToonDirective;
 use DigitalCoreHub\Toon\Commands\ToonBenchCommand;
 use DigitalCoreHub\Toon\Commands\ToonDecodeCommand;
 use DigitalCoreHub\Toon\Commands\ToonEncodeCommand;
 use DigitalCoreHub\Toon\Commands\ToonStoreCommand;
+use DigitalCoreHub\Toon\Commands\ToonValidateCommand;
 use DigitalCoreHub\Toon\Debug\ToonCollector;
 use Illuminate\Support\Facades\Blade;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Response;
 use Illuminate\Support\ServiceProvider;
+use Throwable;
 
+/**
+ * Deliberately not deferred: the Blade directives and the response macro must
+ * exist on every request, whether or not anything resolves the `toon` binding.
+ * The binding itself is a singleton closure, so nothing is built until used.
+ */
 class ToonServiceProvider extends ServiceProvider
 {
-    /**
-     * Register services.
-     */
     public function register(): void
     {
-        $this->mergeConfigFrom(
-            __DIR__.'/../config/toon.php',
-            'toon'
-        );
+        $this->mergeConfigFrom(__DIR__.'/../config/toon.php', 'toon');
 
-        $this->app->singleton('toon', function ($app) {
-            return new Toon;
+        $this->app->singleton('toon', function ($app): ToonManager {
+            /** @var array<string, mixed> $config */
+            $config = $app['config']->get('toon', []);
+
+            $manager = ToonManager::fromConfig($config);
+            $this->attachCollector($app, $manager, $config);
+
+            return $manager;
         });
 
-        // Register Debugbar collector if available
-        $this->registerDebugbarCollector();
+        $this->app->alias('toon', ToonManager::class);
+        $this->app->alias('toon', Toon::class);
     }
 
-    /**
-     * Bootstrap services.
-     */
     public function boot(): void
     {
-        // Register Blade directive
-        Blade::directive('toon', function ($expression) {
-            return ToonDirective::compile($expression);
-        });
-
-        // Register Log macro (must be in boot() when LogManager is ready)
-        $this->registerLogMacro();
-
-        // Register Response macro
+        $this->registerBladeDirectives();
         $this->registerResponseMacro();
 
         if ($this->app->runningInConsole()) {
             $this->publishes([
-                __DIR__.'/../config/toon.php' => config_path('toon.php'),
+                __DIR__.'/../config/toon.php' => $this->app->configPath('toon.php'),
             ], 'toon-config');
 
             $this->commands([
                 ToonEncodeCommand::class,
                 ToonDecodeCommand::class,
+                ToonValidateCommand::class,
                 ToonBenchCommand::class,
                 ToonStoreCommand::class,
             ]);
         }
     }
 
-    /**
-     * Register Debugbar collector if Debugbar is installed.
-     */
-    protected function registerDebugbarCollector(): void
+    private function registerBladeDirectives(): void
     {
-        if (! class_exists(\Barryvdh\Debugbar\LaravelDebugbar::class)) {
-            return;
-        }
-
-        if (! app()->bound('debugbar')) {
-            return;
-        }
-
-        $debugbar = app('debugbar');
-        if ($debugbar && method_exists($debugbar, 'addCollector')) {
-            $debugbar->addCollector(new ToonCollector);
-        }
+        Blade::directive('toon', static fn (string $expression): string => ToonDirective::compile($expression));
+        Blade::directive('toonraw', static fn (string $expression): string => ToonDirective::compileRaw($expression));
     }
 
     /**
-     * Register Log macro for TOON logging.
+     * `return response()->toon($users);`
      */
-    protected function registerLogMacro(): void
+    private function registerResponseMacro(): void
     {
-        // Use LogManager directly via app() to ensure macro is registered
-        $logManager = app('log');
-
-        // Check if macro already exists
-        if (method_exists($logManager, 'hasMacro') && $logManager->hasMacro('toon')) {
+        if (Response::hasMacro('toon')) {
             return;
         }
 
-        // Add macro to LogManager if it supports macros
-        // Note: LogManager uses Macroable trait in Laravel 10+, but may not in test environments
-        if (method_exists($logManager, 'macro')) {
-            $logManager->macro('toon', function ($data, string $level = 'info', ?string $channel = null) {
-                $toon = app('toon')->encode($data);
-                $channel = $channel ?? config('toon.logging_channel', 'stack');
+        Response::macro('toon', function (mixed $data, int $status = 200, array $headers = [], array $options = []) {
+            /** @var ToonManager $manager */
+            $manager = app('toon');
 
-                $message = "TOON Output:\n".$toon;
+            return $manager->response($data, $status, $headers, $options);
+        });
+    }
 
-                if ($channel) {
-                    return Log::channel($channel)->{$level}($message);
-                }
+    /**
+     * @param array<string, mixed> $config
+     */
+    private function attachCollector(mixed $app, ToonManager $manager, array $config): void
+    {
+        /** @var array<string, mixed> $debugbar */
+        $debugbar = $config['debugbar'] ?? [];
 
-                return Log::{$level}($message);
-            });
-        } else {
-            // Fallback: Use Log facade directly if LogManager doesn't support macros
-            // This ensures the macro works in all Laravel versions
-            if (method_exists(Log::class, 'macro')) {
-                Log::macro('toon', function ($data, string $level = 'info', ?string $channel = null) {
-                    $toon = app('toon')->encode($data);
-                    $channel = $channel ?? config('toon.logging_channel', 'stack');
+        if (($debugbar['enabled'] ?? true) !== true) {
+            return;
+        }
 
-                    $message = "TOON Output:\n".$toon;
+        if (! class_exists(LaravelDebugbar::class) || ! $app->bound('debugbar')) {
+            return;
+        }
 
-                    if ($channel) {
-                        return Log::channel($channel)->{$level}($message);
-                    }
+        try {
+            $bar = $app['debugbar'];
 
-                    return Log::{$level}($message);
-                });
+            if (! is_object($bar)) {
+                return;
             }
-        }
-    }
 
-    /**
-     * Register Response macro for TOON API responses.
-     */
-    protected function registerResponseMacro(): void
-    {
-        if (! Response::hasMacro('toon')) {
-            Response::macro('toon', function ($data) {
-                // Convert object to array if needed
-                if (is_object($data)) {
-                    $data = (array) $data;
-                }
+            // Debugbar sürümleri arasında API oynadığı için hem varlık hem
+            // hata kontrolü var; koleksiyoncu kurulamazsa paket sessizce
+            // profilsiz devam etmeli, uygulamayı düşürmemeli.
+            if (! method_exists($bar, 'addCollector') || ! method_exists($bar, 'hasCollector')) {
+                return;
+            }
 
-                $toon = app('toon')->encode($data);
+            if ($bar->hasCollector('toon') === true) {
+                return;
+            }
 
-                return response($toon)->header('Content-Type', 'text/toon');
-            });
+            $collector = new ToonCollector;
+            $bar->addCollector($collector);
+            $manager->setCollector($collector);
+        } catch (Throwable) {
+            // yut: profil aracı hiçbir zaman uygulamayı bozmamalı
         }
     }
 }

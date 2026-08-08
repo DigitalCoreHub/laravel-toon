@@ -1,71 +1,46 @@
 <?php
 
+declare(strict_types=1);
+
 namespace DigitalCoreHub\Toon\Commands;
 
-use DigitalCoreHub\Toon\Facades\Toon;
+use DigitalCoreHub\Toon\Commands\Concerns\ReadsToonInput;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\File;
+use Throwable;
 
 class ToonStoreCommand extends Command
 {
-    /**
-     * The name and signature of the console command.
-     *
-     * @var string
-     */
-    protected $signature = 'toon:store {input : The input JSON file path} {output : The output TOON file path} {--disk= : The storage disk to use}';
+    use ReadsToonInput;
 
-    /**
-     * The console command description.
-     *
-     * @var string
-     */
-    protected $description = 'Convert a JSON file to TOON format and store it using Laravel Storage';
+    protected $signature = 'toon:store
+        {input : JSON file, "disk:path", "-" for STDIN, or a raw JSON string}
+        {path : Destination path on the disk, relative to the configured directory}
+        {--disk= : Filesystem disk (defaults to config("toon.storage.disk"))}
+        {--d|delimiter= : comma (default), tab or pipe}
+        {--i|indent= : Spaces per indentation level (default 2)}';
 
-    /**
-     * Execute the console command.
-     */
+    protected $description = 'Encode JSON and store it as a .toon file on a filesystem disk';
+
     public function handle(): int
     {
-        $inputPath = $this->argument('input');
-        $outputPath = $this->argument('output');
-        $disk = $this->option('disk');
-
-        // Check if input file exists
-        if (! File::exists($inputPath)) {
-            $this->error("Input file not found: {$inputPath}");
-
-            return Command::FAILURE;
-        }
-
-        // Read JSON from file
-        $jsonContent = File::get($inputPath);
-
         try {
-            // Decode to validate JSON
-            $jsonData = json_decode($jsonContent, true);
-            if (json_last_error() !== JSON_ERROR_NONE) {
-                $this->error('Invalid JSON in input file: '.json_last_error_msg());
+            $json = $this->readInput($this->stringArgument('input'));
+            $disk = $this->stringOption('disk');
 
-                return Command::FAILURE;
-            }
+            $path = $this->toon()->store(
+                $this->stringArgument('path'),
+                json_decode($json, false, 512, JSON_THROW_ON_ERROR),
+                $disk,
+                $this->encoderOptions(),
+            );
+        } catch (Throwable $e) {
+            $this->components->error($e->getMessage());
 
-            // Store using Toon::store()
-            $savedPath = Toon::store($outputPath, $jsonData, $disk);
-
-            $this->info('Successfully converted JSON to TOON format and stored!');
-            $this->info("File saved to: {$savedPath}");
-            if ($disk) {
-                $this->info("Storage disk: {$disk}");
-            } else {
-                $this->info('Storage disk: '.config('toon.storage.default_disk', 'local'));
-            }
-
-            return Command::SUCCESS;
-        } catch (\Exception $e) {
-            $this->error('Error converting and storing JSON to TOON: '.$e->getMessage());
-
-            return Command::FAILURE;
+            return self::FAILURE;
         }
+
+        $this->components->info("Stored {$path}");
+
+        return self::SUCCESS;
     }
 }

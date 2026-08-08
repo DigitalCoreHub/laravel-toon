@@ -1,82 +1,156 @@
 <?php
 
+declare(strict_types=1);
+
 namespace DigitalCoreHub\Toon;
 
-class ToonBuilder
+use DigitalCoreHub\Toon\Exceptions\ToonEncodeException;
+use DigitalCoreHub\Toon\Support\Delimiter;
+use RuntimeException;
+use Stringable;
+
+/**
+ * Fluent wrapper around {@see Toon}.
+ *
+ * Collects a source and any per-call options, then runs a single encode or
+ * decode when a terminal method is reached.
+ */
+class ToonBuilder implements Stringable
 {
-    /**
-     * The data to process.
-     */
-    protected mixed $data = null;
+    private mixed $source = null;
 
-    /**
-     * The operation type (encode or decode).
-     */
-    protected ?string $operation = null;
+    private ?string $operation = null;
 
-    /**
-     * Create a new ToonBuilder instance.
-     */
-    public function __construct(protected Toon $toon) {}
+    /** @var array<string, mixed> */
+    private array $options = [];
 
-    /**
-     * Set data from JSON string.
-     */
-    public function fromJson(string $json): self
+    public function __construct(
+        private readonly Toon $manager,
+    ) {}
+
+    // ---------------------------------------------------------------------
+    // Sources
+    // ---------------------------------------------------------------------
+
+    public function from(mixed $data): static
     {
-        $this->data = $json;
+        $this->source = $data;
         $this->operation = 'encode';
 
         return $this;
     }
 
-    /**
-     * Set data from array.
-     */
-    public function fromArray(array $array): self
+    public function fromJson(string $json): static
     {
-        $this->data = $array;
-        $this->operation = 'encode';
-
-        return $this;
+        return $this->from($json);
     }
 
     /**
-     * Set data from TOON string.
+     * @param array<array-key, mixed> $array
      */
-    public function fromToon(string $toon): self
+    public function fromArray(array $array): static
     {
-        $this->data = $toon;
+        return $this->from($array);
+    }
+
+    public function fromToon(string $toon): static
+    {
+        $this->source = $toon;
         $this->operation = 'decode';
 
         return $this;
     }
 
-    /**
-     * Encode the data to TOON format.
-     */
-    public function encode(): string
-    {
-        if ($this->operation !== 'encode') {
-            throw new \RuntimeException('Cannot encode. Use fromJson() or fromArray() first.');
-        }
+    // ---------------------------------------------------------------------
+    // Options
+    // ---------------------------------------------------------------------
 
-        return $this->toon->encode($this->data);
+    public function indent(int $spaces): static
+    {
+        $this->options['indent_size'] = $spaces;
+
+        return $this;
+    }
+
+    public function delimiter(Delimiter|string $delimiter): static
+    {
+        $this->options['delimiter'] = $delimiter;
+
+        return $this;
+    }
+
+    public function tabs(): static
+    {
+        return $this->delimiter(Delimiter::Tab);
+    }
+
+    public function pipes(): static
+    {
+        return $this->delimiter(Delimiter::Pipe);
+    }
+
+    public function strict(bool $strict = true): static
+    {
+        $this->options['strict'] = $strict;
+
+        return $this;
     }
 
     /**
-     * Decode the TOON string to array.
+     * Accept every leniency the spec permits instead of erroring.
      */
-    public function decode(): array
+    public function lax(): static
+    {
+        return $this->strict(false);
+    }
+
+    /**
+     * Decode JSON objects as stdClass instead of associative arrays.
+     */
+    public function objects(): static
+    {
+        $this->options['associative'] = false;
+
+        return $this;
+    }
+
+    // ---------------------------------------------------------------------
+    // Terminals
+    // ---------------------------------------------------------------------
+
+    public function encode(): string
+    {
+        if ($this->operation !== 'encode') {
+            throw new RuntimeException('Nothing to encode. Call from(), fromArray() or fromJson() first.');
+        }
+
+        return $this->manager->encode($this->source, $this->options);
+    }
+
+    public function decode(): mixed
     {
         if ($this->operation !== 'decode') {
-            throw new \RuntimeException('Cannot decode. Use fromToon() first.');
+            throw new RuntimeException('Nothing to decode. Call fromToon() first.');
         }
 
-        if (! is_string($this->data)) {
-            throw new \RuntimeException('Data must be a string for decoding.');
+        if (! is_string($this->source)) {
+            throw ToonEncodeException::unsupportedType($this->source);
         }
 
-        return $this->toon->decode($this->data);
+        return $this->manager->decode($this->source, $this->options);
+    }
+
+    public function toJson(int $flags = 0): string
+    {
+        $value = $this->operation === 'decode'
+            ? $this->manager->decode((string) $this->source, ['associative' => false] + $this->options)
+            : $this->source;
+
+        return (string) json_encode($value, $flags | JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+    }
+
+    public function __toString(): string
+    {
+        return $this->encode();
     }
 }

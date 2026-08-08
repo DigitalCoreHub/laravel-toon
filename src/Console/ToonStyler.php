@@ -1,127 +1,99 @@
 <?php
 
+declare(strict_types=1);
+
 namespace DigitalCoreHub\Toon\Console;
 
-use Symfony\Component\Console\Output\OutputInterface;
-
-class ToonStyler
+/**
+ * Syntax highlighting for TOON in a terminal.
+ *
+ * Emits Symfony Console style tags rather than raw ANSI, so the output still
+ * degrades correctly when a command is piped or `--no-ansi` is used.
+ */
+final class ToonStyler
 {
-    /**
-     * Colorize TOON output for console.
-     */
-    public static function colorize(string $toon, ?OutputInterface $output = null): string
+    /** Header line: optional key, bracket segment, optional field list, colon. */
+    private const HEADER = '/^(\s*)(-\s)?("(?:[^"\\\\]|\\\\.)*"|[^\[\s]*)(\[[^\]]*\])(\{.*\})?(:)(.*)$/';
+
+    /** Plain key-value line. */
+    private const KEY_VALUE = '/^(\s*)(-\s)?("(?:[^"\\\\]|\\\\.)*"|[^:]*?)(:)(\s?)(.*)$/';
+
+    public static function highlight(string $toon): string
     {
-        if (! $output || ! $output->isDecorated()) {
-            return $toon;
+        return implode("\n", array_map(
+            static fn (string $line): string => self::line($line),
+            explode("\n", $toon),
+        ));
+    }
+
+    private static function line(string $line): string
+    {
+        if ($line === '' || ltrim($line) === '') {
+            return $line;
         }
 
-        $lines = explode("\n", $toon);
-        $colorized = [];
-
-        foreach ($lines as $line) {
-            $colorized[] = self::colorizeLine($line, $output);
+        if (preg_match(self::HEADER, $line, $m) === 1) {
+            return $m[1]
+                .self::tag($m[2], 'fg=gray')
+                .self::tag($m[3], 'fg=cyan;options=bold')
+                .self::tag($m[4], 'fg=yellow')
+                .self::tag($m[5], 'fg=magenta')
+                .self::tag($m[6], 'fg=gray')
+                .self::values($m[7]);
         }
 
-        return implode("\n", $colorized);
+        if (preg_match(self::KEY_VALUE, $line, $m) === 1) {
+            return $m[1]
+                .self::tag($m[2], 'fg=gray')
+                .self::tag($m[3], 'fg=cyan')
+                .self::tag($m[4], 'fg=gray')
+                .$m[5]
+                .self::values($m[6]);
+        }
+
+        return self::values($line);
     }
 
     /**
-     * Colorize a single line.
+     * Colour a delimiter-separated run of primitives. Splitting naively on the
+     * comma is fine here: worst case a quoted string containing one gets two
+     * colours instead of one, and nothing about the text itself changes.
      */
-    protected static function colorizeLine(string $line, OutputInterface $output): string
+    private static function values(string $text): string
     {
-        // Keys line (ends with semicolon)
-        if (str_ends_with(trim($line), ';')) {
-            return self::colorizeKeys($line, $output);
+        if ($text === '') {
+            return $text;
         }
 
-        // Array block header
-        if (preg_match('/^(\s*)(\w+)\[(\d+)\]\s*\{$/', $line, $matches)) {
-            $indent = $matches[1];
-            $name = $matches[2];
-            $count = $matches[3];
+        $leading = str_starts_with($text, ' ') ? ' ' : '';
 
-            return $indent.
-                '<fg=yellow>'.$name.'</>'.
-                '<fg=blue>['.$count.']</>'.
-                '<fg=cyan>{</>';
-        }
-
-        // Closing brace
-        if (preg_match('/^(\s*)\}$/', $line, $matches)) {
-            return $matches[1].'<fg=cyan>}</>';
-        }
-
-        // Value line (contains commas, not keys)
-        $trimmedLine = trim($line);
-        if (str_contains($line, ',') && ! str_ends_with($trimmedLine, ';')) {
-            return self::colorizeValues($line, $output);
-        }
-
-        return $line;
+        return $leading.implode(',', array_map(
+            static fn (string $token): string => self::value($token),
+            explode(',', ltrim($text, ' ')),
+        ));
     }
 
-    /**
-     * Colorize keys line.
-     */
-    protected static function colorizeKeys(string $line, OutputInterface $output): string
+    private static function value(string $token): string
     {
-        $parts = explode(';', $line, 2);
-        $keysPart = $parts[0];
-        $semicolon = $parts[1] ?? '';
+        $trimmed = trim($token);
 
-        $keys = array_map('trim', explode(',', $keysPart));
-        $coloredKeys = array_map(fn ($key) => '<fg=yellow>'.trim($key).'</>', $keys);
+        $style = match (true) {
+            $trimmed === 'true', $trimmed === 'false' => 'fg=magenta',
+            $trimmed === 'null' => 'fg=red',
+            preg_match('/^-?[0-9]/', $trimmed) === 1 => 'fg=yellow',
+            str_starts_with($trimmed, '"') => 'fg=green',
+            default => 'fg=default',
+        };
 
-        return implode('<fg=gray>,</> ', $coloredKeys).'<fg=cyan>;</>'.$semicolon;
+        return self::tag($token, $style);
     }
 
-    /**
-     * Colorize values line.
-     */
-    protected static function colorizeValues(string $line, OutputInterface $output): string
+    private static function tag(string $text, string $style): string
     {
-        $values = array_map('trim', explode(',', $line));
-        $coloredValues = [];
-
-        foreach ($values as $value) {
-            $coloredValues[] = self::colorizeValue($value, $output);
+        if ($text === '' || $style === 'fg=default') {
+            return $text;
         }
 
-        return implode('<fg=gray>,</> ', $coloredValues);
-    }
-
-    /**
-     * Colorize a single value.
-     */
-    protected static function colorizeValue(string $value, OutputInterface $output): string
-    {
-        $trimmed = trim($value);
-
-        // Boolean
-        if ($trimmed === 'true') {
-            return '<fg=magenta>true</>';
-        }
-        if ($trimmed === 'false') {
-            return '<fg=magenta>false</>';
-        }
-
-        // Null
-        if ($trimmed === 'null') {
-            return '<fg=gray>null</>';
-        }
-
-        // Number
-        if (is_numeric($trimmed)) {
-            return '<fg=blue>'.$trimmed.'</>';
-        }
-
-        // String (remove quotes if present)
-        if (preg_match('/^"(.*)"$/', $trimmed, $matches)) {
-            return '<fg=green>"'.$matches[1].'"</>';
-        }
-
-        // String without quotes
-        return '<fg=green>'.$trimmed.'</>';
+        return "<{$style}>".str_replace(['<', '>'], ['\\<', '>'], $text).'</>';
     }
 }

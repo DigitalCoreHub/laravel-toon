@@ -1,26 +1,28 @@
 <?php
 
+declare(strict_types=1);
+
 namespace DigitalCoreHub\Toon\Tests;
 
+use DigitalCoreHub\Toon\Facades\Toon;
 use DigitalCoreHub\Toon\ToonServiceProvider;
 use Orchestra\Testbench\TestCase as Orchestra;
 
-class TestCase extends Orchestra
+abstract class TestCase extends Orchestra
 {
-    protected function setUp(): void
+    /**
+     * @return list<class-string>
+     */
+    protected function getPackageProviders($app): array
     {
-        parent::setUp();
+        return [ToonServiceProvider::class];
     }
 
-    protected function getPackageProviders($app)
+    /**
+     * @return array<string, class-string>
+     */
+    protected function getPackageAliases($app): array
     {
-        return [
-            ToonServiceProvider::class,
-        ];
-    }
-
-    public function getEnvironmentSetUp($app)
-    {
-        // Setup any environment configuration if needed
+        return ['Toon' => Toon::class];
     }
 }

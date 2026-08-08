@@ -1,9 +1,15 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+
 parameters:
-    level: 5
+    level: 8
     paths:
         - src
+    treatPhpDocTypesAsCertain: false
+    ignoreErrors:
+        # Optional dependency: barryvdh/laravel-debugbar is not installed in CI.
+        -
+            message: '#DebugBar\\#'
+            path: src/Debug/ToonCollector.php
     excludePaths:
-        - tests
-        # Debugbar is an optional dependency, exclude ToonCollector from analysis
         - src/Debug/ToonCollector.php
-

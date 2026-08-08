@@ -1,16 +1,12 @@
 <?php
 
+declare(strict_types=1);
+
 namespace DigitalCoreHub\Toon\Exceptions;
 
-use Exception;
-
-class InvalidToonFormatException extends Exception
-{
-    /**
-     * Create a new exception instance.
-     */
-    public function __construct(string $message = 'Invalid TOON format', int $code = 0, ?\Throwable $previous = null)
-    {
-        parent::__construct($message, $code, $previous);
-    }
-}
+/**
+ * @deprecated 1.0.0 Catch {@see ToonDecodeException} instead. Kept so that
+ *             0.x `catch (InvalidToonFormatException $e)` blocks keep working;
+ *             it will be removed in 2.0.
+ */
+class InvalidToonFormatException extends ToonDecodeException {}
