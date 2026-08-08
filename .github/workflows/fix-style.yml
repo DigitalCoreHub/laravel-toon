@@ -1,0 +1,49 @@
+name: Fix Code Style
+
+# Manual only, and never on main. The 0.x setup ran two workflows that both
+# auto-committed Pint fixes to main on every push; they raced each other and
+# filled the history with "[skip ci]" commits. Style is a local concern —
+# `composer format` — and this workflow exists only for the occasional
+# "fix it for me on my branch" case.
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch to format
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    name: Apply Pint
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction
+
+      - name: Run Pint
+        run: vendor/bin/pint
+
+      - name: Commit and push
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "Nothing to fix."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit -am "Apply Pint code style fixes"
+          git push origin HEAD:"${{ inputs.branch }}"

@@ -1,0 +1,19 @@
+# Normalize line endings. TOON mandates LF (SPEC §12), so .toon fixtures must
+# never be checked out with CRLF or the conformance suite fails on Windows.
+* text=auto eol=lf
+*.toon text eol=lf
+
+# Keep the Packagist dist archive small: none of this is needed at runtime.
+/.github            export-ignore
+/benchmarks         export-ignore
+/tests              export-ignore
+/.editorconfig      export-ignore
+/.gitattributes     export-ignore
+/.gitignore         export-ignore
+/phpstan.neon       export-ignore
+/phpunit.xml        export-ignore
+/pint.json          export-ignore
+/CHANGELOG.md       export-ignore
+/UPGRADE.md         export-ignore
+/README_TR.md       export-ignore
+/SECURITY.md        export-ignore

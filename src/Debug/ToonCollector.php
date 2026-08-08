@@ -1,147 +1,98 @@
 <?php
 
+declare(strict_types=1);
+
 namespace DigitalCoreHub\Toon\Debug;
 
-use Barryvdh\Debugbar\DataCollector\DataCollector;
-use Barryvdh\Debugbar\DataCollector\DataCollectorInterface;
-use Barryvdh\Debugbar\DataCollector\Renderable;
+use DebugBar\DataCollector\DataCollector;
+use DebugBar\DataCollector\Renderable;
 
-class ToonCollector extends DataCollector implements DataCollectorInterface, Renderable
+/**
+ * Debugbar tab listing every encode/decode with its duration and the size
+ * saved versus the equivalent JSON.
+ *
+ * Only loaded when barryvdh/laravel-debugbar is installed; the package has no
+ * hard dependency on it.
+ */
+class ToonCollector extends DataCollector implements Renderable
 {
-    /**
-     * Store TOON operations.
-     */
-    protected array $operations = [];
+    /** @var list<array<string, mixed>> */
+    private array $operations = [];
 
-    /**
-     * Add an encode operation.
-     */
-    public function addEncode(mixed $data, string $toon, float $duration): void
+    private float $totalDuration = 0.0;
+
+    public function recordEncode(string $output, float $milliseconds, ?int $jsonBytes = null): void
     {
+        $toonBytes = strlen($output);
+
         $this->operations[] = [
             'type' => 'encode',
-            'input' => $this->formatInput($data),
-            'output' => $toon,
-            'duration' => $duration,
-            'metadata' => $this->extractMetadata($data, $toon),
-            'time' => microtime(true),
+            'duration' => $milliseconds,
+            'toon_bytes' => $toonBytes,
+            'json_bytes' => $jsonBytes,
+            'saved' => $jsonBytes !== null && $jsonBytes > 0
+                ? round(100 - ($toonBytes / $jsonBytes * 100), 1)
+                : null,
+            'preview' => $this->preview($output),
         ];
+
+        $this->totalDuration += $milliseconds;
     }
 
-    /**
-     * Add a decode operation.
-     */
-    public function addDecode(string $toon, array $result, float $duration): void
+    public function recordDecode(string $input, float $milliseconds): void
     {
         $this->operations[] = [
             'type' => 'decode',
-            'input' => $toon,
-            'output' => $this->formatOutput($result),
-            'duration' => $duration,
-            'metadata' => $this->extractDecodeMetadata($toon, $result),
-            'time' => microtime(true),
-        ];
-    }
-
-    /**
-     * Format input data for display.
-     */
-    protected function formatInput(mixed $data): string
-    {
-        if (is_array($data)) {
-            return json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-        }
-
-        return (string) $data;
-    }
-
-    /**
-     * Format output data for display.
-     */
-    protected function formatOutput(array $data): string
-    {
-        return json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-    }
-
-    /**
-     * Extract metadata from encode operation.
-     */
-    protected function extractMetadata(mixed $data, string $toon): array
-    {
-        $metadata = [
-            'toon_length' => strlen($toon),
-            'toon_lines' => substr_count($toon, "\n") + 1,
+            'duration' => $milliseconds,
+            'toon_bytes' => strlen($input),
+            'json_bytes' => null,
+            'saved' => null,
+            'preview' => $this->preview($input),
         ];
 
-        if (is_array($data)) {
-            $metadata['keys_count'] = count($data);
-            if (! empty($data) && is_array($data[0] ?? null)) {
-                $metadata['rows_count'] = count($data);
-            }
-        }
-
-        return $metadata;
+        $this->totalDuration += $milliseconds;
     }
 
     /**
-     * Extract metadata from decode operation.
+     * @return array<string, mixed>
      */
-    protected function extractDecodeMetadata(string $toon, array $result): array
+    public function collect(): array
     {
         return [
-            'toon_length' => strlen($toon),
-            'toon_lines' => substr_count($toon, "\n") + 1,
-            'keys_count' => ! empty($result) && is_array($result[0] ?? null) ? count($result[0]) : count($result),
-            'rows_count' => is_array($result[0] ?? null) ? count($result) : 1,
-        ];
-    }
-
-    /**
-     * {@inheritdoc}
-     */
-    public function collect()
-    {
-        return [
-            'operations' => $this->operations,
             'count' => count($this->operations),
-            'total_encode_time' => $this->calculateTotalTime('encode'),
-            'total_decode_time' => $this->calculateTotalTime('decode'),
+            'duration' => round($this->totalDuration, 2).' ms',
+            'operations' => $this->operations,
         ];
     }
 
-    /**
-     * Calculate total time for operation type.
-     */
-    protected function calculateTotalTime(string $type): float
-    {
-        return array_sum(
-            array_map(
-                fn ($op) => $op['duration'] ?? 0,
-                array_filter($this->operations, fn ($op) => $op['type'] === $type)
-            )
-        );
-    }
-
-    /**
-     * {@inheritdoc}
-     */
     public function getName(): string
     {
         return 'toon';
     }
 
     /**
-     * {@inheritdoc}
+     * @return array<string, array<string, mixed>>
      */
     public function getWidgets(): array
     {
         return [
             'toon' => [
                 'icon' => 'code',
-                'widget' => 'PhpDebugbar.Widgets.ToonWidget',
+                'widget' => 'PhpDebugBar.Widgets.VariableListWidget',
                 'map' => 'toon',
                 'default' => '{}',
             ],
+            'toon:badge' => [
+                'map' => 'toon.count',
+                'default' => 0,
+            ],
         ];
+    }
+
+    private function preview(string $value): string
+    {
+        // Debugbar paneli devasa payload'larda tarayıcıyı kilitliyor,
+        // o yüzden burada sert bir kırpma var.
+        return strlen($value) > 2000 ? substr($value, 0, 2000).'… (truncated)' : $value;
     }
 }

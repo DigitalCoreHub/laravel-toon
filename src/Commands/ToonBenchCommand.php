@@ -1,182 +1,126 @@
 <?php
 
+declare(strict_types=1);
+
 namespace DigitalCoreHub\Toon\Commands;
 
-use DigitalCoreHub\Toon\Facades\Toon;
+use DigitalCoreHub\Toon\Commands\Concerns\ReadsToonInput;
+use DigitalCoreHub\Toon\Support\Delimiter;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\File;
+use Throwable;
 
 class ToonBenchCommand extends Command
 {
-    /**
-     * The name and signature of the console command.
-     *
-     * @var string
-     */
-    protected $signature = 'toon:bench {file? : Path to JSON file to benchmark}';
+    use ReadsToonInput;
 
-    /**
-     * The console command description.
-     *
-     * @var string
-     */
-    protected $description = 'Benchmark TOON encode/decode performance';
+    protected $signature = 'toon:bench
+        {input : JSON file, "disk:path", "-" for STDIN, or a raw JSON string}
+        {--runs=20 : Number of encode/decode iterations to time}';
 
-    /**
-     * Execute the console command.
-     */
+    protected $description = 'Compare TOON and JSON size, estimated tokens, and throughput';
+
     public function handle(): int
     {
-        $file = $this->argument('file');
+        try {
+            $json = $this->readInput($this->stringArgument('input'));
+            $data = json_decode($json, false, 512, JSON_THROW_ON_ERROR);
+        } catch (Throwable $e) {
+            $this->components->error($e->getMessage());
 
-        // Use default benchmark files if not provided
-        if (! $file) {
-            $benchDir = __DIR__.'/../../tests/bench';
-            if (is_dir($benchDir)) {
-                $files = glob($benchDir.'/*.json');
-                if (! empty($files)) {
-                    $file = $files[0]; // Use first available file
-                }
-            }
+            return self::FAILURE;
         }
 
-        if (! $file || ! File::exists($file)) {
-            $this->error('Benchmark file not found. Please provide a valid JSON file path.');
-            $this->info('Example: php artisan toon:bench tests/bench/large.json');
+        $toon = $this->toon();
+        $runs = max(1, $this->intOption('runs') ?? 20);
 
-            return Command::FAILURE;
-        }
+        $compactJson = (string) json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
-        $this->info("Benchmarking: {$file}");
         $this->newLine();
+        $this->components->info('Size');
 
-        // Read JSON
-        $jsonContent = File::get($file);
-        $jsonData = json_decode($jsonContent, true);
+        $rows = [];
 
-        if (json_last_error() !== JSON_ERROR_NONE) {
-            $this->error('Invalid JSON file: '.json_last_error_msg());
-
-            return Command::FAILURE;
+        foreach ([Delimiter::Comma, Delimiter::Tab, Delimiter::Pipe] as $delimiter) {
+            $encoded = $toon->encode($data, ['delimiter' => $delimiter]);
+            $rows[$delimiter->name] = $encoded;
         }
 
-        // Measure memory before
-        $memoryBefore = memory_get_usage(true);
-
-        // Benchmark ENCODE
-        $encodeStart = microtime(true);
-        $toonOutput = Toon::encode($jsonData);
-        $encodeEnd = microtime(true);
-        $encodeTime = ($encodeEnd - $encodeStart) * 1000; // Convert to milliseconds
-
-        // Measure memory after encode
-        $memoryAfterEncode = memory_get_usage(true);
-        $memoryPeak = memory_get_peak_usage(true);
-
-        // Benchmark DECODE
-        $decodeStart = microtime(true);
-        $decodedData = Toon::decode($toonOutput);
-        $decodeEnd = microtime(true);
-        $decodeTime = ($decodeEnd - $decodeStart) * 1000; // Convert to milliseconds
-
-        // Calculate statistics
-        $rows = $this->countRows($jsonData);
-        $keys = $this->countKeys($jsonData);
-        $memoryUsed = ($memoryAfterEncode - $memoryBefore) / 1024 / 1024; // MB
-        $memoryPeakMB = $memoryPeak / 1024 / 1024; // MB
-
-        // Display results
         $this->table(
-            ['Metric', 'Value'],
-            [
-                ['ENCODE', number_format($encodeTime, 2).' ms'],
-                ['DECODE', number_format($decodeTime, 2).' ms'],
-                ['Memory Peak', number_format($memoryPeakMB, 2).' MB'],
-                ['Memory Used', number_format($memoryUsed, 2).' MB'],
-                ['Rows', number_format($rows)],
-                ['Keys', number_format($keys)],
-                ['TOON Size', number_format(strlen($toonOutput)).' bytes'],
-                ['JSON Size', number_format(strlen($jsonContent)).' bytes'],
-            ]
+            ['Format', 'Bytes', '~Tokens', 'vs JSON'],
+            array_merge(
+                [['JSON (compact)', number_format(strlen($compactJson)), number_format($this->tokens($compactJson)), '—']],
+                array_map(
+                    fn (string $name): array => [
+                        'TOON ('.strtolower($name).')',
+                        number_format(strlen($rows[$name])),
+                        number_format($this->tokens($rows[$name])),
+                        $this->delta(strlen($compactJson), strlen($rows[$name])),
+                    ],
+                    array_keys($rows),
+                ),
+            ),
         );
 
-        return Command::SUCCESS;
+        $this->components->info("Throughput ({$runs} runs)");
+
+        $encodeMs = $this->time(fn () => $toon->encode($data), $runs);
+        $canonical = $toon->encode($data);
+        $decodeMs = $this->time(fn () => $toon->decode($canonical), $runs);
+        $jsonEncodeMs = $this->time(fn () => json_encode($data), $runs);
+        $jsonDecodeMs = $this->time(fn () => json_decode($compactJson), $runs);
+
+        $this->table(
+            ['Operation', 'TOON', 'JSON'],
+            [
+                ['encode', $this->ms($encodeMs), $this->ms($jsonEncodeMs)],
+                ['decode', $this->ms($decodeMs), $this->ms($jsonDecodeMs)],
+            ],
+        );
+
+        $this->components->warn(
+            'Token counts are a rough heuristic, not a real tokenizer. '.
+            'Measure with your model\'s tokenizer before quoting a number.'
+        );
+
+        return self::SUCCESS;
     }
 
     /**
-     * Count total rows in data structure.
+     * Very rough token estimate: split on whitespace and punctuation runs.
+     * Good enough to compare two encodings of the same data, useless as an
+     * absolute figure — hence the warning printed above.
      */
-    protected function countRows(mixed $data): int
+    private function tokens(string $text): int
     {
-        if (! is_array($data)) {
-            return 1;
-        }
+        $pieces = preg_split('/([\s,;:{}\[\]|]+)/u', $text, -1, PREG_SPLIT_NO_EMPTY);
 
-        $count = 0;
-        foreach ($data as $value) {
-            if (is_array($value) && ! $this->isAssociativeArray($value)) {
-                $count += count($value);
-                foreach ($value as $item) {
-                    if (is_array($item)) {
-                        $count += $this->countRows($item);
-                    }
-                }
-            } else {
-                $count++;
-            }
-        }
-
-        return max(1, $count);
+        return $pieces === false ? 0 : count($pieces);
     }
 
-    /**
-     * Count total unique keys in data structure.
-     */
-    protected function countKeys(mixed $data): int
+    private function delta(int $base, int $actual): string
     {
-        if (! is_array($data)) {
-            return 0;
+        if ($base === 0) {
+            return '—';
         }
 
-        $keys = [];
-        $this->collectKeys($data, $keys);
+        $percent = round(100 - ($actual / $base * 100), 1);
 
-        return count(array_unique($keys));
+        return $percent >= 0 ? "<info>-{$percent}%</info>" : '<comment>+'.abs($percent).'%</comment>';
     }
 
-    /**
-     * Recursively collect all keys from data structure.
-     */
-    protected function collectKeys(mixed $data, array &$keys): void
+    private function time(callable $operation, int $runs): float
     {
-        if (! is_array($data)) {
-            return;
+        $start = hrtime(true);
+
+        for ($i = 0; $i < $runs; $i++) {
+            $operation();
         }
 
-        foreach ($data as $key => $value) {
-            $keys[] = $key;
-            if (is_array($value)) {
-                if ($this->isAssociativeArray($value)) {
-                    $keys = array_merge($keys, array_keys($value));
-                    foreach ($value as $item) {
-                        if (is_array($item)) {
-                            $this->collectKeys($item, $keys);
-                        }
-                    }
-                }
-            }
-        }
+        return (hrtime(true) - $start) / 1_000_000 / $runs;
     }
 
-    /**
-     * Check if array is associative.
-     */
-    protected function isAssociativeArray(array $array): bool
+    private function ms(float $milliseconds): string
     {
-        if (empty($array)) {
-            return false;
-        }
-
-        return array_keys($array) !== range(0, count($array) - 1);
+        return number_format($milliseconds, 3).' ms';
     }
 }

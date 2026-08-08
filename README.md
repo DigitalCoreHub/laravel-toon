@@ -1,923 +1,439 @@
-# Laravel Toon
+# Laravel TOON
 
-A lightweight Laravel package that converts standard JSON into **TOON** format - a human-readable, ultra-minimal, line-based data format.
+**TOON (Token-Oriented Object Notation) for Laravel — a spec-compliant encoder and decoder for the format that carries the JSON data model in far fewer tokens.**
 
-[![Latest Version](https://img.shields.io/badge/version-0.6.0-blue.svg)](https://github.com/digitalcorehub/laravel-toon)
-[![Laravel](https://img.shields.io/badge/Laravel-10.x%20%7C%2011.x%20%7C%2012.x-red.svg)](https://laravel.com)
-[![PHP](https://img.shields.io/badge/PHP-8.3%2B-blue.svg)](https://php.net)
+[![Tests](https://github.com/digitalcorehub/laravel-toon/actions/workflows/tests.yml/badge.svg)](https://github.com/digitalcorehub/laravel-toon/actions/workflows/tests.yml)
+[![Latest Version](https://img.shields.io/packagist/v/digitalcorehub/laravel-toon.svg)](https://packagist.org/packages/digitalcorehub/laravel-toon)
+[![PHP](https://img.shields.io/badge/PHP-8.3%20%7C%208.4%20%7C%208.5-777bb4.svg)](https://php.net)
+[![Laravel](https://img.shields.io/badge/Laravel-10%20%7C%2011%20%7C%2012%20%7C%2013-ff2d20.svg)](https://laravel.com)
+[![TOON spec](https://img.shields.io/badge/TOON%20spec-4.1-informational.svg)](https://github.com/toon-format/spec)
+[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**🇹🇷 [Türkçe Dokümantasyon için tıklayın](README_TR.md)**
+🇹🇷 **[Türkçe dokümantasyon](README_TR.md)**
 
-## Features
+---
 
-- ✅ Convert JSON to TOON format
-- ✅ Ultra-minimal, human-readable output
-- ✅ Preserves JSON key ordering
-- ✅ Supports nested arrays and objects
-- ✅ CLI command for file conversion
-- ✅ Laravel Facade support
-- ✅ Full test coverage
+## Why this exists
+
+When you put data into an LLM prompt, you pay for every token. JSON spends a
+large share of them repeating the same keys on every element of an array and
+punctuating structure it already made obvious:
+
+```json
+[
+  {"id":1,"name":"Ada","role":"admin"},
+  {"id":2,"name":"Bob","role":"user"}
+]
+```
+
+TOON declares the shape once and then writes rows:
+
+```
+[2]{id,name,role}:
+  1,Ada,admin
+  2,Bob,user
+```
+
+Same data, same JSON data model, roughly **40 % fewer tokens** on tabular
+payloads. Because each array declares its own length, a truncated or
+hallucinated response fails validation instead of quietly passing through — the
+property that makes TOON genuinely useful for model output, not just input.
+
+This package is a complete PHP implementation of the [TOON specification
+v4.1](https://github.com/toon-format/spec), wired into Laravel: a facade,
+helpers, a fluent builder, a response macro, content negotiation, a Blade
+directive, filesystem helpers and five Artisan commands.
+
+## Measured token savings
+
+Real numbers from `tiktoken`, not estimates. Reproduce them with
+`php benchmarks/generate.php && python3 benchmarks/tokens.py`.
+
+### cl100k_base (GPT-4 / 3.5)
+
+| Dataset | JSON (minified) | JSON (pretty) | TOON (comma) | TOON (tab) | vs minified JSON |
+|---|--:|--:|--:|--:|--:|
+| users (100 uniform rows) | 3,007 | 5,107 | 1,752 | 1,695 | **−43.6 %** |
+| orders (60 rows, nested objects) | 1,696 | 3,135 | 1,028 | 1,006 | **−40.7 %** |
+| config (deep, non-uniform) | 64 | 127 | 78 | 79 | +21.9 % |
+| single record | 22 | 35 | 21 | 21 | **−4.5 %** |
+
+### o200k_base (GPT-4o / o-series)
+
+| Dataset | JSON (minified) | JSON (pretty) | TOON (comma) | TOON (tab) | vs minified JSON |
+|---|--:|--:|--:|--:|--:|
+| users (100 uniform rows) | 2,983 | 5,083 | 1,740 | 1,682 | **−43.6 %** |
+| orders (60 rows, nested objects) | 1,693 | 3,072 | 984 | 961 | **−43.2 %** |
+| config (deep, non-uniform) | 65 | 127 | 78 | 79 | +20.0 % |
+| single record | 22 | 35 | 21 | 21 | **−4.5 %** |
+
+**Read the third row.** TOON is *worse* than minified JSON on deep,
+non-uniform data — indentation costs more than the braces it replaces when
+there is no repetition to eliminate. TOON pays off on **arrays of objects that
+share the same fields**. If your payload is a nested config tree, keep JSON.
+
+Against *pretty-printed* JSON — which is what most people actually paste into a
+prompt — TOON wins everywhere, by roughly 2–3×.
+
+Use `php artisan toon:bench your-payload.json` to measure your own data.
 
 ## Installation
-
-Install the package via Composer:
 
 ```bash
 composer require digitalcorehub/laravel-toon
 ```
 
-The package will automatically register its service provider and facade.
-
-## Requirements
-
-- PHP 8.3 or higher
-- Laravel 10.x, 11.x, or 12.x
-
-## Usage
-
-### Helper Functions
-
-The package provides global helper functions for easy access:
-
-```php
-// Encode to TOON
-$toon = toon_encode(['id' => 1, 'name' => 'Test']);
-// or
-$toon = toon_encode('{"id": 1, "name": "Test"}');
-
-// Decode from TOON
-$array = toon_decode("id, name;\n1, Test");
-```
-
-### Using the Facade
-
-```php
-use DigitalCoreHub\Toon\Facades\Toon;
-
-// Encode from array
-$json = [
-    'id' => 1,
-    'name' => 'Test Product',
-    'price' => 99.99
-];
-
-$toon = Toon::encode($json);
-// Output:
-// id, name, price;
-// 1, Test Product, 99.99
-```
-
-### Fluent Interface
-
-The package supports a fluent builder-style API:
-
-```php
-// From JSON string
-$toon = Toon::fromJson('{"id": 1, "name": "Test"}')->encode();
-
-// From array
-$toon = Toon::fromArray(['id' => 1, 'name' => 'Test'])->encode();
-
-// From TOON string
-$array = Toon::fromToon("id, name;\n1, Test")->decode();
-```
-
-The fluent interface is especially useful for method chaining and readability.
-
-### Encode from JSON String
-
-```php
-$jsonString = '{"id": 1, "name": "Test Product", "price": 99.99}';
-$toon = Toon::encode($jsonString);
-```
-
-### Arrays with Objects
-
-```php
-$json = [
-    'reviews' => [
-        [
-            'id' => 1,
-            'customer' => 'John Doe',
-            'rating' => 5
-        ],
-        [
-            'id' => 2,
-            'customer' => 'Jane Smith',
-            'rating' => 4
-        ]
-    ]
-];
-
-$toon = Toon::encode($json);
-// Output:
-// reviews[2]{
-//   id, customer, rating;
-//   1, John Doe, 5
-//   2, Jane Smith, 4
-// }
-```
-
-### Nested Structures
-
-```php
-$json = [
-    'product' => 'Laptop',
-    'specs' => [
-        'cpu' => 'Intel i7',
-        'ram' => '16GB'
-    ],
-    'reviews' => [
-        ['id' => 1, 'rating' => 5],
-        ['id' => 2, 'rating' => 4]
-    ]
-];
-
-$toon = Toon::encode($json);
-```
-
-### Blade Directive
-
-Use the `@toon()` directive in your Blade templates to display TOON output:
-
-```blade
-@toon($data)
-```
-
-The directive automatically:
-- Encodes the data to TOON format
-- Wraps it in a `<pre>` tag
-- Escapes HTML for safe output
-
-**Example:**
-
-```blade
-<!-- In your Blade template -->
-<div class="toon-output">
-    @toon(['id' => 1, 'name' => 'Test Product', 'price' => 99.99])
-</div>
-```
-
-**Output:**
-```html
-<div class="toon-output">
-    <pre>id, name, price;
-1, Test Product, 99.99</pre>
-</div>
-```
-
-### Logging Support
-
-Log data in TOON format using the `Log::toon()` macro:
-
-```php
-use Illuminate\Support\Facades\Log;
-
-$data = ['id' => 1, 'name' => 'Test'];
-Log::toon($data); // Logs at 'info' level
-
-// Specify log level
-Log::toon($data, 'debug');
-
-// Specify channel
-Log::toon($data, 'info', 'daily');
-```
-
-The macro encodes your data to TOON format and logs it through Laravel's logging system.
-
-### Console Styling
-
-Get colored TOON output for console/terminal:
-
-```php
-use DigitalCoreHub\Toon\Facades\Toon;
-
-$data = ['id' => 1, 'name' => 'Test', 'active' => true];
-$colored = Toon::console($data, $output); // $output is optional OutputInterface
-
-// In Artisan commands
-$this->line(Toon::console($data, $this->output));
-```
-
-**Syntax Highlighting:**
-- Keys: Yellow
-- Strings: Green
-- Numbers: Blue
-- Booleans: Magenta
-- Brackets: Cyan
-
-### Laravel Debugbar Integration
-
-If you have [Laravel Debugbar](https://github.com/barryvdh/laravel-debugbar) installed, the package automatically registers a TOON panel that shows:
-
-- Recent encode/decode operations
-- Performance timing (duration in milliseconds)
-- Metadata (key count, row count, line count)
-- Input/output preview
-
-The integration is **automatic** - no configuration needed. If Debugbar is not installed, the package works normally without it.
-
-**Note:** Debugbar integration is optional and does not affect package functionality if Debugbar is not installed.
-
-### Streaming Encoder
-
-For large JSON files, use the streaming encoder to avoid loading everything into memory:
-
-```php
-use DigitalCoreHub\Toon\Facades\Toon;
-
-// Encode large JSON file to TOON format
-Toon::encodeStream('storage/large.json', 'storage/large.toon');
-
-// Support for Laravel Storage disks
-Toon::encodeStream('local:data.json', 'local:data.toon');
-```
-
-The streaming encoder:
-- Reads JSON file efficiently
-- Writes TOON output progressively
-- Reduces memory usage for large files
-- Supports both local paths and Laravel Storage disks
-
-### Lazy Encoder
-
-Get TOON output line by line using a generator:
-
-```php
-use DigitalCoreHub\Toon\Facades\Toon;
-
-$data = ['id' => 1, 'name' => 'Test', 'items' => [1, 2, 3]];
-
-// Generate lines one by one
-foreach (Toon::lazy($data) as $line) {
-    echo $line . "\n";
-}
-
-// Or write directly to file
-Toon::lazy($data)->toFile('output.toon');
-
-// Or get as array
-$lines = Toon::lazy($data)->toArray();
-```
-
-Lazy encoder is perfect for:
-- Large datasets
-- Real-time output
-- Memory-constrained environments
-- Terminal/console output
-
-### Compact Mode
-
-Enable compact mode for smaller, faster output:
-
-```php
-// In config/toon.php
-'compact' => true,
-```
-
-Compact mode:
-- Removes extra whitespace
-- Uses minimal separators (no spaces after commas)
-- Produces smaller files
-- Faster encoding/decoding
-
-**Example:**
-
-```php
-config(['toon.compact' => true]);
-
-$data = ['id' => 1, 'name' => 'Test'];
-$toon = Toon::encode($data);
-// Output: id,name;1,Test (no spaces)
-```
-
-### Benchmarking
-
-Measure performance with the benchmark command:
-
-```bash
-php artisan toon:bench tests/bench/large.json
-```
-
-The benchmark shows:
-- Encode speed (milliseconds)
-- Decode speed (milliseconds)
-- Memory usage (peak and used)
-- Total rows processed
-- Total keys processed
-- File size comparison
-
-**Example Output:**
-
-```
-ENCODE: 87.23 ms
-DECODE: 114.56 ms
-Memory Peak: 4.3 MB
-Memory Used: 2.1 MB
-Rows: 220
-Keys: 14
-TOON Size: 15,432 bytes
-JSON Size: 18,765 bytes
-```
-
-### Performance Best Practices
-
-1. **Use streaming for large files:**
-   ```php
-   Toon::encodeStream($input, $output); // Memory-efficient
-   ```
-
-2. **Enable compact mode in production:**
-   ```php
-   config(['toon.compact' => true]); // Smaller, faster
-   ```
-
-3. **Use lazy encoder for real-time output:**
-   ```php
-   foreach (Toon::lazy($data) as $line) {
-       // Process line by line
-   }
-   ```
-
-4. **Monitor performance:**
-   ```bash
-   php artisan toon:bench your-file.json
-   ```
-
-### Decode TOON to Array
-
-```php
-use DigitalCoreHub\Toon\Facades\Toon;
-
-// Decode from TOON string
-$toon = "reviews[1]{
-  id, customer, rating, comment, verified;
-  101, Alex Rivera, 5, Excellent!, true
-}";
-
-$array = Toon::decode($toon);
-// Returns:
-// [
-//     [
-//         'id' => 101,
-//         'customer' => 'Alex Rivera',
-//         'rating' => 5,
-//         'comment' => 'Excellent!',
-//         'verified' => true
-//     ]
-// ]
-```
-
-### Decode Multiple Rows
-
-```php
-$toon = "reviews[2]{
-  id, customer, rating;
-  1, Alice, 5
-  2, Bob, 4
-}";
-
-$array = Toon::decode($toon);
-// Returns array with 2 review items
-```
-
-### Decode Nested Structures
-
-```php
-$toon = "product, reviews;
-Laptop
-reviews[2]{
-  id, customer, rating;
-  1, Alice, 5
-  2, Bob, 4
-}";
-
-$array = Toon::decode($toon);
-// Returns:
-// [
-//     'product' => 'Laptop',
-//     'reviews' => [
-//         ['id' => 1, 'customer' => 'Alice', 'rating' => 5],
-//         ['id' => 2, 'customer' => 'Bob', 'rating' => 4]
-//     ]
-// ]
-```
-
-### Error Handling
-
-The decode method throws `InvalidToonFormatException` for invalid TOON formats:
-
-```php
-use DigitalCoreHub\Toon\Exceptions\InvalidToonFormatException;
-use DigitalCoreHub\Toon\Facades\Toon;
-
-try {
-    $array = Toon::decode($toon);
-} catch (InvalidToonFormatException $e) {
-    // Handle invalid TOON format
-    echo "Error: " . $e->getMessage();
-}
-```
-
-Common errors include:
-- Missing semicolons in keys line (with line numbers)
-- Mismatched key/value counts (with line numbers)
-- Unclosed brackets `{` or `}` (with descriptive messages)
-- Invalid array block formats
-
-**Example Error Messages:**
-
-```php
-// Before: "Mismatched key/value count"
-// After: "Key count (4) does not match value count (3) at line 5."
-
-// Before: "Keys line must end with semicolon"
-// After: "Missing semicolon in header block at line 2. Found: id, name, price"
-```
-
-### Using Dependency Injection
-
-```php
-use DigitalCoreHub\Toon\Toon;
-
-class ProductController extends Controller
-{
-    public function __construct(
-        private Toon $toon
-    ) {}
-
-    public function export()
-    {
-        $data = Product::all()->toArray();
-        return $this->toon->encode($data);
-    }
-}
-```
-
-## CLI Commands
-
-### Encode: JSON → TOON
-
-Convert JSON files to TOON format using the Artisan command:
-
-```bash
-php artisan toon:encode input.json output.toon
-```
-
-**Options:**
-- `--preview` or `-p`: Show colored preview of the output
-
-**Example:**
-
-```bash
-# Convert a JSON file
-php artisan toon:encode storage/data.json storage/data.toon
-
-# With colored preview
-php artisan toon:encode storage/data.json storage/data.toon --preview
-
-# The command will:
-# - Read JSON from input.json
-# - Convert to TOON format
-# - Save to output.toon
-# - Show colored preview if --preview flag is used
-```
-
-### Decode: TOON → JSON
-
-Convert TOON files to JSON format using the Artisan command:
-
-```bash
-php artisan toon:decode input.toon output.json
-```
-
-**Options:**
-- `--preview` or `-p`: Show colored preview of the input
-
-**Example:**
-
-```bash
-# Convert a TOON file
-php artisan toon:decode storage/data.toon storage/data.json
-
-# The command will:
-# - Read TOON from input.toon
-# - Convert to JSON format (pretty printed)
-# - Save to output.json
-# - Display meaningful errors on invalid input
-```
-
-**Error Handling:**
-
-If the TOON file has invalid format, the command will display an error message:
-
-```bash
-$ php artisan toon:decode invalid.toon output.json
-Invalid TOON format: Keys line must end with semicolon
-```
-
-### Benchmark: Performance Testing
-
-Measure TOON encode/decode performance:
-
-```bash
-php artisan toon:bench [file]
-```
-
-**Options:**
-- `file`: Optional path to JSON file. If not provided, uses first file from `tests/bench/` directory.
-
-**Example:**
-
-```bash
-# Benchmark a specific file
-php artisan toon:bench storage/large.json
-
-# Use default benchmark file
-php artisan toon:bench
-```
-
-The benchmark command displays:
-- Encode speed (milliseconds)
-- Decode speed (milliseconds)
-- Memory usage (peak and used)
-- Total rows and keys processed
-- File size comparison (TOON vs JSON)
-
-### Store: Save TOON to Laravel Storage
-
-Save TOON files using Laravel Storage:
-
-```bash
-php artisan toon:store input.json output.toon --disk=public
-```
-
-**Options:**
-- `--disk`: The storage disk to use (default: from config `toon.storage.default_disk`)
-
-**Example:**
-```bash
-# Store to default disk (local)
-php artisan toon:store storage/data.json users.toon
-
-# Store to public disk
-php artisan toon:store storage/data.json users.toon --disk=public
-
-# The command will:
-# - Read JSON from input.json
-# - Convert to TOON format
-# - Store via Laravel Storage
-# - Print saved file path
-```
-
-## File Storage & Download
-
-### Storing TOON Files
-
-Save TOON data to Laravel Storage:
-
-```php
-use DigitalCoreHub\Toon\Facades\Toon;
-
-$data = ['id' => 1, 'name' => 'Test'];
-
-// Store to default disk (from config)
-$path = Toon::store('my-file', $data);
-// Returns: "toon/my-file.toon"
-
-// Store to specific disk
-$path = Toon::store('my-file', $data, 'public');
-// Returns: "toon/my-file.toon"
-
-// Store with nested path (directory created automatically)
-$path = Toon::store('exports/users', $data, 'local');
-// Returns: "toon/exports/users.toon"
-```
-
-**Features:**
-- Automatically adds `.toon` extension if missing
-- Creates directories automatically
-- Uses default directory from config (`toon.storage.default_directory`)
-- Returns full saved file path
-
-**Configuration:**
-```php
-// config/toon.php
-'storage' => [
-    'default_disk' => 'local',
-    'default_directory' => 'toon',
-],
-```
-
-### Downloading TOON Files
-
-Download TOON data as a file response:
-
-```php
-use DigitalCoreHub\Toon\Facades\Toon;
-
-// In a controller
-Route::get('/export/users', function () {
-    $users = User::all()->toArray();
-    return Toon::download('users', $users);
-});
-
-// With custom filename
-return Toon::download('export-2024-01-01', $data);
-```
-
-**Response Headers:**
-- `Content-Type: text/toon`
-- `Content-Disposition: attachment; filename="users.toon"`
-
-The download method:
-- Automatically adds `.toon` extension if missing
-- Streams response efficiently
-- Sets proper headers for file download
-
-### API Response Macro
-
-Return TOON format in API responses:
-
-```php
-use Illuminate\Support\Facades\Response;
-
-// In a controller
-public function index()
-{
-    $data = Product::all()->toArray();
-    return response()->toon($data);
-}
-```
-
-**Response Headers:**
-- `Content-Type: text/toon`
-
-**Example Route:**
-```php
-// routes/api.php
-Route::get('/products', function () {
-    return response()->toon(Product::all()->toArray());
-});
-```
-
-The `response()->toon()` macro:
-- Encodes data to TOON format
-- Sets `Content-Type: text/toon` header
-- Returns standard Laravel response
-
-**File Structure:**
-After storing files, they will be located at:
-```
-storage/app/toon/*.toon          (default disk: local)
-storage/app/public/toon/*.toon     (disk: public)
-```
-
-## TOON Format Rules
-
-The TOON format follows these rules:
-
-1. **Objects**: Keys are listed on the first line, followed by values on the next line
-   ```
-   id, name, price;
-   1, Product Name, 99.99
-   ```
-
-2. **Arrays**: Display with size indicator `arrayName[count]{...}`
-   ```
-   reviews[2]{
-     id, customer, rating;
-     1, John, 5
-     2, Jane, 4
-   }
-   ```
-
-3. **Minimal Syntax**: Removes unnecessary `{}`, `[]`, commas, and quotes where possible
-
-4. **Order Preservation**: Maintains the original JSON key ordering
-
-5. **Nested Support**: Fully supports nested arrays and objects
-
-## Configuration
-
-### Publishing the Configuration File
-
-To customize the package settings, you need to publish the configuration file to your Laravel application:
+The service provider and `Toon` facade are auto-discovered. Publish the config
+only if you want to change the defaults:
 
 ```bash
 php artisan vendor:publish --tag=toon-config
 ```
 
-This command will create a `config/toon.php` file in your Laravel project's `config` directory.
+**Requirements:** PHP 8.3+ and Laravel 10, 11, 12 or 13.
 
-### Configuration File Location
-
-After publishing, the configuration file will be located at:
-```
-config/toon.php
-```
-
-### Configuration Options
-
-The published configuration file contains the following options:
+## Quick start
 
 ```php
-return [
-    /*
-    |--------------------------------------------------------------------------
-    | Indentation
-    |--------------------------------------------------------------------------
-    |
-    | The number of spaces used for indentation in the TOON output.
-    |
-    */
-    'indentation' => 4,
+use DigitalCoreHub\Toon\Facades\Toon;
 
-    /*
-    |--------------------------------------------------------------------------
-    | Key Separator
-    |--------------------------------------------------------------------------
-    |
-    | The separator used between keys in the TOON format.
-    |
-    */
-    'key_separator' => ', ',
+$toon = Toon::encode(User::query()->select('id', 'name', 'role')->get());
+// [3]{id,name,role}:
+//   1,Ada,admin
+//   2,Bob,user
+//   3,Cem,editor
 
-    /*
-    |--------------------------------------------------------------------------
-    | Line Break
-    |--------------------------------------------------------------------------
-    |
-    | The line break character used in the TOON output.
-    |
-    */
-    'line_break' => PHP_EOL,
-
-    /*
-    |--------------------------------------------------------------------------
-    | Strict Mode
-    |--------------------------------------------------------------------------
-    |
-    | When enabled, decoding will throw exceptions for any formatting issues.
-    | When disabled, it will attempt to parse more leniently.
-    |
-    */
-    'strict_mode' => false,
-
-    /*
-    |--------------------------------------------------------------------------
-    | Preserve Order
-    |--------------------------------------------------------------------------
-    |
-    | Whether to preserve the original JSON key ordering in the output.
-    |
-    */
-    'preserve_order' => true,
-
-    /*
-    |--------------------------------------------------------------------------
-    | Storage Configuration
-    |--------------------------------------------------------------------------
-    |
-    | Configuration for storing TOON files using Laravel Storage.
-    |
-    */
-    'storage' => [
-        'default_disk' => 'local',
-        'default_directory' => 'toon',
-    ],
-];
+$data = Toon::decode($toon);
+// [['id' => 1, 'name' => 'Ada', 'role' => 'admin'], ...]
 ```
 
-### Using Configuration Values
+`encode()` accepts anything: arrays, Collections, Eloquent models, enums,
+`DateTimeInterface`, `Arrayable`, `JsonSerializable`, generators, or a JSON
+string.
 
-You can access configuration values in your code:
+### Putting it in a prompt
 
 ```php
-use Illuminate\Support\Facades\Config;
+$prompt = <<<TXT
+Here are this week's orders. Answer only from this data.
 
-$indentSize = config('toon.indentation');
-$preserveOrder = config('toon.preserve_order');
-$compact = config('toon.compact');
+{$toon}
+TXT;
 ```
 
-**Note:** The configuration file is optional. If you don't publish it, the package will use default values.
+### Validating model output
 
-## Testing
+This is where the declared lengths earn their keep:
 
-Run the test suite:
+```php
+try {
+    $rows = Toon::decode($llmResponse);
+} catch (ToonDecodeException $e) {
+    // "Header declares 12 row(s) but the scope contains 9 (SPEC §14.1) (line 4)"
+    report($e);
+}
+```
+
+A model that stops mid-table produces a document that **fails to parse**, rather
+than a shorter array you never notice.
+
+## The format in one page
+
+```
+# Objects: one field per line
+id: 123
+name: Ada
+active: true
+
+# Nested objects: indentation, no braces
+address:
+  city: Istanbul
+  postcode: "34000"
+
+# Primitive arrays: inline, length declared
+tags[3]: admin,ops,dev
+
+# Arrays of uniform objects: the tabular form, fields declared once
+users[2]{id,name,role}:
+  1,Ada,admin
+  2,Bob,user
+
+# Uniform nested objects collapse into field groups
+orders[2]{id,customer{name,country},total}:
+  1,Ada,DK,99
+  2,Bob,UK,149
+
+# Objects whose values share a shape: the keyed tabular form
+stats[2:]{views,clicks}:
+  monday: 100,12
+  tuesday: 140,19
+
+# Mixed or non-uniform arrays fall back to list form
+items[3]:
+  - 1
+  - name: thing
+  - [2]: a,b
+
+# Empty array vs empty object — distinct, on purpose
+nothing: []
+blank:
+```
+
+Strings are quoted only when they must be — when empty, padded, numeric-looking,
+equal to `true`/`false`/`null`, or containing a delimiter, colon, quote, bracket
+or a leading `-`/`#`. That rule is what keeps the token count down while
+remaining unambiguous.
+
+## Laravel integration
+
+### Facade, helper and builder
+
+```php
+use DigitalCoreHub\Toon\Facades\Toon;
+
+Toon::encode($data);
+Toon::decode($toon);
+Toon::validate($toon);                 // bool, never throws
+Toon::errorFor($toon);                 // the reason, or null
+Toon::tryDecode($toon, default: []);   // decode or fall back
+
+toon_encode($data);                    // global helpers
+toon_decode($toon);
+toon()->encode($data);                 // resolve the manager
+
+// Fluent builder
+Toon::from($users)->tabs()->indent(4)->encode();
+Toon::fromToon($input)->lax()->objects()->decode();
+Toon::fromJson('{"id":1}')->encode();
+```
+
+### API responses
+
+```php
+// Explicit
+return response()->toon($orders);       // Content-Type: text/toon; charset=utf-8
+
+// Or negotiate: return TOON only when the client asks for it
+Route::middleware(NegotiateToon::class)->group(function () {
+    Route::get('/orders', fn () => response()->json(Order::all()));
+});
+```
+
+```http
+GET /orders
+Accept: text/toon
+```
+
+Existing JSON clients are untouched; an LLM-facing consumer sends the header and
+gets the cheaper payload.
+
+### Downloads and storage
+
+```php
+return Toon::download('orders-june', $orders);   // orders-june.toon attachment
+
+Toon::store('reports/june', $data);              // -> toon/reports/june.toon
+Toon::retrieve('reports/june');
+Toon::exists('reports/june');
+Toon::delete('reports/june');
+
+Toon::toFile(storage_path('export.toon'), $data);   // plain filesystem
+Toon::fromFile(storage_path('export.toon'));
+```
+
+### Blade
+
+```blade
+@toon($order)      {{-- <pre class="toon">…</pre> --}}
+@toonraw($order)   {{-- just the encoded text --}}
+```
+
+### Logging
+
+```php
+toon()->log($payload);                       // default channel, debug level
+toon()->log($payload, 'warning', 'stack');
+```
+
+### Large tables
+
+`Toon::encode()` holds the whole document in memory. For a table that does not
+fit, stream it row by row:
+
+```php
+use DigitalCoreHub\Toon\Streaming\StreamWriter;
+
+$writer = StreamWriter::toFile(storage_path('events.toon'));
+$writer->writeTable(Event::lazy(), count: Event::count(), key: 'events');
+$writer->close();
+```
+
+Peak memory stays proportional to a single row.
+
+### Artisan commands
 
 ```bash
-composer test
-# or
-vendor/bin/phpunit
+php artisan toon:encode data.json --stats            # convert, show savings
+php artisan toon:encode data.json -o out.toon -d pipe
+php artisan toon:decode data.toon -o out.json
+php artisan toon:validate "storage/*.toon"           # exit code 1 on failure
+php artisan toon:store data.json exports/june --disk=s3
+php artisan toon:bench data.json                     # size + throughput vs JSON
 ```
 
-## Examples
+All of them accept a file path, a `disk:path` reference, `-` for STDIN, or raw
+content:
 
-### Example 1: Simple Object
+```bash
+cat data.json | php artisan toon:encode -
+```
 
-**Input (JSON):**
-```json
-{
-  "id": 1,
-  "name": "Laptop",
-  "price": 1299.99
+### Debugbar
+
+With `barryvdh/laravel-debugbar` installed you get a **TOON** tab listing every
+encode/decode with its duration and the size saved versus JSON. When Debugbar
+is absent the profiling code is a single null check.
+
+## Configuration
+
+```php
+// config/toon.php
+'encoder' => [
+    'indent_size' => 2,          // spaces per level
+    'delimiter'   => 'comma',    // comma | tab | pipe
+],
+'decoder' => [
+    'indent_size' => 2,
+    'strict'      => true,       // enforce the full SPEC §14 checklist
+    'associative' => true,       // arrays rather than stdClass
+    'max_depth'   => 512,
+],
+```
+
+Any option can be overridden per call:
+
+```php
+Toon::encode($data, ['delimiter' => 'tab']);
+Toon::decode($input, ['strict' => false, 'associative' => false]);
+```
+
+**On delimiters:** tab is usually a token or two cheaper (see the table above)
+but is invisible in a terminal and fragile in anything that reflows whitespace.
+Comma is the safe interchange default; reach for tab when you are optimising a
+prompt and control both ends.
+
+## Strict mode
+
+Strict decoding is on by default and enforces the specification's complete error
+checklist:
+
+| Rejected | Example |
+|---|---|
+| Length mismatch | `tags[3]: a,b` |
+| Row width mismatch | a row with fewer cells than the header declares |
+| Duplicate sibling keys | `a: 1` twice at the same depth |
+| Bad indentation | tabs, or a non-multiple of `indent_size` |
+| Depth jumps and stray over-indented lines | |
+| Blank line inside an array scope | |
+| Trailing content after a root array | |
+| Invalid escapes, unterminated strings, surrogate escapes | `"\ud800"` |
+
+`['strict' => false]` relaxes what the spec permits (duplicate keys resolve
+last-write-wins, counts are advisory). Two things stay errors in every mode,
+because ignoring them would silently lose data: a bare token inside a scope, and
+a missing colon in key position.
+
+Every failure carries the source line:
+
+```php
+catch (ToonDecodeException $e) {
+    $e->sourceLine;   // 4
+    $e->getMessage(); // "... (SPEC §14.1) (line 4)"
 }
 ```
 
-**Output (TOON):**
-```
-id, name, price;
-1, Laptop, 1299.99
-```
+Catch `ToonException` to handle any failure from this package, or
+`ToonEncodeException` / `ToonDecodeException` for one direction.
 
-### Example 2: Array of Objects
+## PHP-specific behaviour
 
-**Input (JSON):**
-```json
-[
-  {
-    "id": 1,
-    "customer": "Alice",
-    "rating": 5
-  }
-]
-```
+The specification requires implementations to document how they map the JSON
+data model onto host types. Here is ours.
 
-**Output (TOON):**
-```
-array[1]{
-  id, customer, rating;
-  1, Alice, 5
-}
+**Empty object vs empty array.** PHP cannot express both with `[]`, so the
+package follows `json_encode()`'s convention: a PHP list is a JSON array, any
+other array is a JSON object, and `[]` is an *empty array*. Pass
+`new stdClass` (or `(object) []`) when you mean an empty object.
+
+```php
+Toon::encode(['a' => [], 'b' => new stdClass]);
+// a: []
+// b:
 ```
 
-### Example 3: Complex Nested Structure
+**Decoding shape.** `decode()` returns associative arrays, which is what Laravel
+code wants — but PHP arrays cannot represent an empty object and coerce
+integer-like keys to integers. For an exact round trip use
+`['associative' => false]` and get `stdClass` back.
 
-**Input (JSON):**
-```json
-{
-  "product": "Smartphone",
-  "reviews": [
-    {"id": 1, "customer": "Bob", "rating": 5},
-    {"id": 2, "customer": "Charlie", "rating": 4}
-  ]
-}
+**Numeric domain.** Integers outside PHP's range decode to floats, matching
+`json_decode()`. Encoding large integers from a JSON string keeps them lossless
+by emitting a quoted string (`JSON_BIGINT_AS_STRING`), as SPEC §2 permits.
+
+**Tab indentation.** An error in strict mode. In non-strict mode each leading
+tab counts as one level and remaining spaces contribute
+`floor(spaces / indent_size)`.
+
+**Prototype keys.** `__proto__`, `constructor` and friends are ordinary keys
+here; PHP arrays hold them safely.
+
+**Invalid UTF-8** is rejected rather than replaced with `U+FFFD`.
+
+## Specification conformance
+
+The package is validated against the **official `toon-format/spec` fixture
+suite**, vendored into `tests/Fixtures/spec/` so the suite runs offline:
+
+```
+Tests:  778 passed
+        ├─ 538 official spec fixtures (encode + decode + error cases)
+        ├─ spec conversion examples and valid/invalid documents
+        ├─ property round-trip tests over a pseudo-random corpus
+        └─ Laravel integration
+PHPStan: level 8, no errors
 ```
 
-**Output (TOON):**
-```
-product, reviews;
-Smartphone
-reviews[2]{
-  id, customer, rating;
-  1, Bob, 5
-  2, Charlie, 4
-}
+```bash
+composer test        # Pest
+composer analyse     # PHPStan
+composer format      # Pint
+composer check       # all three
 ```
 
-## Version
+## Upgrading from 0.x
 
-Current version: **v0.6.0**
+**v1.0.0 changes the output format.** Versions before 1.0 emitted a custom
+`key, value;` format that was not TOON and could not interoperate with any other
+implementation — and lost data on several shapes. v1.0.0 replaces it with the
+real specification.
 
-This version includes:
-- ✅ JSON → TOON encoding
-- ✅ TOON → JSON decoding
-- ✅ **File Storage** - Save TOON files using Laravel Storage (`store`)
-- ✅ **Download Support** - Download TOON files as HTTP responses (`download`)
-- ✅ **API Response Macro** - `response()->toon()` for API endpoints
-- ✅ **Store Command** - `php artisan toon:store` for CLI file storage
-- ✅ Streaming encoder for large files (`encodeStream`)
-- ✅ Lazy encoder for line-by-line output (`lazy`)
-- ✅ Benchmark command (`php artisan toon:bench`)
-- ✅ Compact mode for smaller, faster output
-- ✅ Experimental streaming decode (`decodeStream`)
-- ✅ CLI commands (encode, decode, store) with colored preview
-- ✅ Global helper functions (`toon_encode`, `toon_decode`)
-- ✅ Fluent interface (`fromJson`, `fromArray`, `fromToon`)
-- ✅ Blade directive `@toon()` for easy template integration
-- ✅ Laravel Debugbar integration (auto-detected)
-- ✅ Log::toon() macro for logging support
-- ✅ Console styling with syntax highlighting
-- ✅ Configurable formatting (indentation, separators, line breaks)
-- ✅ Improved exception messages with line numbers
-- ✅ Facade and DI support
-- ✅ Comprehensive test coverage
-- ✅ Error handling with custom exceptions
+Read [UPGRADE.md](UPGRADE.md) before upgrading. Anything stored as `.toon` by
+0.x must be re-encoded from its JSON source.
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request.
-
-## License
-
-The MIT License (MIT). Please see [License File](LICENSE) for more information.
+Bug reports and pull requests are welcome — see
+[CONTRIBUTING.md](.github/CONTRIBUTING.md). Run `composer check` before opening
+a PR. If a change touches the encoder or decoder, it needs a test that would
+have failed before it.
 
 ## Credits
 
-Developed by [DigitalCoreHub](https://github.com/digitalcorehub)
+- The TOON format and its specification are the work of
+  [Johann Schopplich](https://github.com/johannschopplich) —
+  [toon-format/spec](https://github.com/toon-format/spec) (MIT).
+- This package by [Batuhan Haymana](https://github.com/1batu) / DigitalCoreHub.
 
----
+## License
 
-**Made with ❤️ for the Laravel community**
+MIT — see [LICENSE](LICENSE).

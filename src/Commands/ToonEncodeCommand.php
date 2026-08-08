@@ -1,75 +1,68 @@
 <?php
 
+declare(strict_types=1);
+
 namespace DigitalCoreHub\Toon\Commands;
 
-use DigitalCoreHub\Toon\Facades\Toon;
+use DigitalCoreHub\Toon\Commands\Concerns\ReadsToonInput;
+use DigitalCoreHub\Toon\Console\ToonStyler;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\File;
+use Throwable;
 
 class ToonEncodeCommand extends Command
 {
-    /**
-     * The name and signature of the console command.
-     *
-     * @var string
-     */
-    protected $signature = 'toon:encode {input : The input JSON file path} {output : The output TOON file path} {--preview|p : Show colored preview of the output}';
+    use ReadsToonInput;
 
-    /**
-     * The console command description.
-     *
-     * @var string
-     */
-    protected $description = 'Convert a JSON file to TOON format';
+    protected $signature = 'toon:encode
+        {input : JSON file, "disk:path", "-" for STDIN, or a raw JSON string}
+        {--o|output= : Write to this file or "disk:path" instead of STDOUT}
+        {--d|delimiter= : comma (default), tab or pipe}
+        {--i|indent= : Spaces per indentation level (default 2)}
+        {--stats : Show the size saved versus the JSON input}
+        {--no-highlight : Disable syntax colouring}';
 
-    /**
-     * Execute the console command.
-     */
+    protected $description = 'Convert JSON to TOON';
+
     public function handle(): int
     {
-        $inputPath = $this->argument('input');
-        $outputPath = $this->argument('output');
-
-        // Check if input file exists
-        if (! File::exists($inputPath)) {
-            $this->error("Input file not found: {$inputPath}");
-
-            return Command::FAILURE;
-        }
-
-        // Read JSON from file
-        $jsonContent = File::get($inputPath);
-
         try {
-            // Decode to validate JSON
-            $jsonData = json_decode($jsonContent, true);
-            if (json_last_error() !== JSON_ERROR_NONE) {
-                $this->error('Invalid JSON in input file: '.json_last_error_msg());
+            $json = $this->readInput($this->stringArgument('input'));
+            $toon = $this->toon()->fromJsonString($json, $this->encoderOptions());
+        } catch (Throwable $e) {
+            $this->components->error($e->getMessage());
 
-                return Command::FAILURE;
-            }
-
-            // Convert to TOON
-            $toonContent = Toon::encode($jsonData);
-
-            // Save to output file
-            File::put($outputPath, $toonContent);
-
-            $this->info('Successfully converted JSON to TOON format!');
-            $this->info("Output saved to: {$outputPath}");
-
-            // Show preview with colors
-            if ($this->option('preview') || $this->option('p')) {
-                $this->newLine();
-                $this->line('Preview:');
-                $this->line(Toon::console($jsonData, $this->output));
-            }
-
-            return Command::SUCCESS;
-        } catch (\Exception $e) {
-            $this->error('Error converting JSON to TOON: '.$e->getMessage());
-
-            return Command::FAILURE;
+            return self::FAILURE;
         }
+
+        $output = $this->stringOption('output');
+
+        if ($output !== null) {
+            $this->writeOutput($toon, $output);
+        } else {
+            $this->line(
+                $this->option('no-highlight') === true || ! $this->output->isDecorated()
+                    ? $toon
+                    : ToonStyler::highlight($toon)
+            );
+        }
+
+        if ($this->option('stats') === true) {
+            $this->reportSavings(strlen($json), strlen($toon));
+        }
+
+        return self::SUCCESS;
+    }
+
+    private function reportSavings(int $jsonBytes, int $toonBytes): void
+    {
+        $saved = $jsonBytes > 0 ? round(100 - ($toonBytes / $jsonBytes * 100), 1) : 0.0;
+
+        $this->newLine();
+        $this->components->twoColumnDetail('JSON', number_format($jsonBytes).' bytes');
+        $this->components->twoColumnDetail('TOON', number_format($toonBytes).' bytes');
+        $this->components->twoColumnDetail(
+            'Saved',
+            $saved >= 0 ? "<info>{$saved}%</info>" : "<comment>{$saved}%</comment>",
+        );
     }
 }

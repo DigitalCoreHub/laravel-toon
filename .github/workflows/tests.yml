@@ -1,0 +1,85 @@
+name: Tests
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: PHP ${{ matrix.php }} · Laravel ${{ matrix.laravel }} · ${{ matrix.dependency-version }}
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Laravel 10 caps out at PHP 8.3 in practice.
+          - { php: '8.3', laravel: '10.*', testbench: '8.*', dependency-version: prefer-stable }
+          - { php: '8.3', laravel: '11.*', testbench: '9.*', dependency-version: prefer-stable }
+          - { php: '8.4', laravel: '11.*', testbench: '9.*', dependency-version: prefer-stable }
+          - { php: '8.3', laravel: '12.*', testbench: '10.*', dependency-version: prefer-stable }
+          - { php: '8.4', laravel: '12.*', testbench: '10.*', dependency-version: prefer-stable }
+          - { php: '8.4', laravel: '13.*', testbench: '11.*', dependency-version: prefer-stable }
+          - { php: '8.5', laravel: '13.*', testbench: '11.*', dependency-version: prefer-stable }
+          # Guards against silently depending on a newer patch than we declare.
+          - { php: '8.3', laravel: '10.*', testbench: '8.*', dependency-version: prefer-lowest }
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: dom, curl, libxml, mbstring, zip, fileinfo
+          coverage: none
+
+      - name: Cache Composer packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.composer/cache
+          key: composer-${{ matrix.php }}-${{ matrix.laravel }}-${{ matrix.dependency-version }}-${{ hashFiles('composer.json') }}
+          restore-keys: composer-${{ matrix.php }}-${{ matrix.laravel }}-
+
+      - name: Install dependencies
+        run: |
+          composer require --no-interaction --no-update \
+            "illuminate/support:${{ matrix.laravel }}" \
+            "illuminate/console:${{ matrix.laravel }}" \
+            "illuminate/contracts:${{ matrix.laravel }}" \
+            "illuminate/filesystem:${{ matrix.laravel }}" \
+            "illuminate/http:${{ matrix.laravel }}"
+          composer require --dev --no-interaction --no-update "orchestra/testbench:${{ matrix.testbench }}"
+          composer update --${{ matrix.dependency-version }} --prefer-dist --no-interaction
+
+      - name: Run tests
+        run: vendor/bin/pest --ci
+
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: dom, curl, libxml, mbstring, zip, fileinfo
+          coverage: xdebug
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction
+
+      - name: Run tests with coverage
+        run: vendor/bin/pest --coverage --min=90

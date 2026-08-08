@@ -1,81 +1,54 @@
 <?php
 
+declare(strict_types=1);
+
 namespace DigitalCoreHub\Toon\Commands;
 
-use DigitalCoreHub\Toon\Exceptions\InvalidToonFormatException;
-use DigitalCoreHub\Toon\Facades\Toon;
+use DigitalCoreHub\Toon\Commands\Concerns\ReadsToonInput;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\File;
+use Throwable;
 
 class ToonDecodeCommand extends Command
 {
-    /**
-     * The name and signature of the console command.
-     *
-     * @var string
-     */
-    protected $signature = 'toon:decode {input : The input TOON file path} {output : The output JSON file path} {--preview|p : Show colored preview of the input}';
+    use ReadsToonInput;
 
-    /**
-     * The console command description.
-     *
-     * @var string
-     */
-    protected $description = 'Convert a TOON file to JSON format';
+    protected $signature = 'toon:decode
+        {input : TOON file, "disk:path", "-" for STDIN, or raw TOON}
+        {--o|output= : Write to this file or "disk:path" instead of STDOUT}
+        {--compact : Emit compact JSON instead of pretty-printed}
+        {--lax : Disable strict validation}
+        {--i|indent= : Spaces per indentation level the document uses (default 2)}';
 
-    /**
-     * Execute the console command.
-     */
+    protected $description = 'Convert TOON to JSON';
+
     public function handle(): int
     {
-        $inputPath = $this->argument('input');
-        $outputPath = $this->argument('output');
+        $options = ['associative' => false];
 
-        // Check if input file exists
-        if (! File::exists($inputPath)) {
-            $this->error("Input file not found: {$inputPath}");
-
-            return Command::FAILURE;
+        if ($this->option('lax') === true) {
+            $options['strict'] = false;
         }
 
-        // Read TOON from file
-        $toonContent = File::get($inputPath);
+        if (($indent = $this->intOption('indent')) !== null) {
+            $options['indent_size'] = $indent;
+        }
 
         try {
-            // Decode TOON to array
-            $jsonData = Toon::decode($toonContent);
+            $value = $this->toon()->decode($this->readInput($this->stringArgument('input')), $options);
+        } catch (Throwable $e) {
+            $this->components->error($e->getMessage());
 
-            // Convert to JSON with pretty print
-            $jsonContent = json_encode($jsonData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-
-            if (json_last_error() !== JSON_ERROR_NONE) {
-                $this->error('Error encoding to JSON: '.json_last_error_msg());
-
-                return Command::FAILURE;
-            }
-
-            // Save to output file
-            File::put($outputPath, $jsonContent);
-
-            $this->info('Successfully converted TOON to JSON format!');
-            $this->info("Output saved to: {$outputPath}");
-
-            // Show preview with colors
-            if ($this->option('preview') || $this->option('p')) {
-                $this->newLine();
-                $this->line('Preview (TOON input):');
-                $this->line(Toon::console($jsonData, $this->output));
-            }
-
-            return Command::SUCCESS;
-        } catch (InvalidToonFormatException $e) {
-            $this->error('Invalid TOON format: '.$e->getMessage());
-
-            return Command::FAILURE;
-        } catch (\Exception $e) {
-            $this->error('Error converting TOON to JSON: '.$e->getMessage());
-
-            return Command::FAILURE;
+            return self::FAILURE;
         }
+
+        $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR;
+
+        if ($this->option('compact') !== true) {
+            $flags |= JSON_PRETTY_PRINT;
+        }
+
+        $this->writeOutput((string) json_encode($value, $flags), $this->stringOption('output'));
+
+        return self::SUCCESS;
     }
 }

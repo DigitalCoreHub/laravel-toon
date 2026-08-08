@@ -5,45 +5,65 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: write
+
 jobs:
-  release:
-    name: Create Release
+  verify:
+    name: Verify
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@v5
 
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@v2
         with:
-          php-version: 8.3
+          php-version: '8.4'
+          extensions: dom, curl, libxml, mbstring, zip, fileinfo
+          coverage: none
 
       - name: Install dependencies
         run: composer install --prefer-dist --no-interaction
 
-      - name: Run tests
-        run: vendor/bin/phpunit
+      - name: Validate composer.json
+        run: composer validate --strict
 
-      - name: Create Release
-        uses: softprops/action-gh-release@v3
+      # A tag must never ship a version string baked into composer.json —
+      # Packagist derives the version from the tag, and the two drifting apart
+      # is how 0.x ended up publishing mislabelled releases.
+      - name: Ensure no hardcoded version
+        run: |
+          if grep -q '"version"' composer.json; then
+            echo "composer.json must not contain a \"version\" key; Packagist uses the tag."
+            exit 1
+          fi
+
+      - name: Run the full check suite
+        run: composer check
+
+  release:
+    name: Publish release
+    needs: verify
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: Release ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          generate_release_notes: true
           body: |
-            ## Changes in this Release
-
-            See [CHANGELOG.md](CHANGELOG.md) for details.
-
-            ### Installation
+            See [CHANGELOG.md](https://github.com/digitalcorehub/laravel-toon/blob/main/CHANGELOG.md) for the full list of changes.
 
             ```bash
             composer require digitalcorehub/laravel-toon:${{ github.ref_name }}
             ```
           draft: false
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
