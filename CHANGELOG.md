@@ -68,7 +68,11 @@ First stable release. **The output format changed completely**; see
   HTTP and profiling.
 - Service provider registers Debugbar in `boot()` rather than `register()`,
   where the binding may not exist yet.
-- CI replaced with a Laravel 10–13 × PHP 8.3–8.5 matrix including a
+- **BREAKING — Laravel 10 and 11 are no longer supported.** Both are past
+  their security-fix windows (2025-02-04 and 2026-03-12); Composer refuses to
+  install them, and declaring support would mean pulling an unpatched framework
+  into applications. Laravel 12 and 13 only.
+- CI replaced with a Laravel 12–13 × PHP 8.3–8.5 matrix including a
   `prefer-lowest` run. The two workflows that both auto-committed Pint fixes to
   `main` — racing each other — are gone; style is checked, not force-pushed.
 
@@ -89,6 +93,17 @@ First stable release. **The output format changed completely**; see
 - `Symfony\Component\Console`, `Symfony\Component\HttpFoundation`,
   `illuminate/filesystem` and `illuminate/http` were used but never declared as
   dependencies.
+- **Debugbar integration never activated.** The guard tested for
+  `Barryvdh\Debugbar\LaravelDebugbar`, but laravel-debugbar v4 moved to the
+  `Fruitcake\LaravelDebugbar` namespace, so `class_exists()` was always false.
+  The check now uses the container binding, which is `debugbar` in every
+  version, and the integration is covered by tests.
+- `Console\ToonStyler` collapsed leading indentation to a single space,
+  misaligning tabular rows and list items in highlighted output. TOON is
+  whitespace-significant, so the full indent is now preserved.
+- `http.charset` could not be disabled: an explicit `null` fell through `??`
+  back to `utf-8`. It now uses `array_key_exists()`, so `null` really does drop
+  the parameter.
 
 ### Removed
 
@@ -101,6 +116,8 @@ First stable release. **The output format changed completely**; see
 - `Toon::console()` — use `Console\ToonStyler::highlight()`.
 - The hardcoded `"version"` key and `minimum-stability: dev` from
   `composer.json`.
+- `Support\Obj::isEmpty()` and `Support\Obj::fromEntries()` — dead code, never
+  called.
 
 ### Deprecated
 

@@ -5,7 +5,7 @@
 [![Tests](https://github.com/digitalcorehub/laravel-toon/actions/workflows/tests.yml/badge.svg)](https://github.com/digitalcorehub/laravel-toon/actions/workflows/tests.yml)
 [![Latest Version](https://img.shields.io/packagist/v/digitalcorehub/laravel-toon.svg)](https://packagist.org/packages/digitalcorehub/laravel-toon)
 [![PHP](https://img.shields.io/badge/PHP-8.3%20%7C%208.4%20%7C%208.5-777bb4.svg)](https://php.net)
-[![Laravel](https://img.shields.io/badge/Laravel-10%20%7C%2011%20%7C%2012%20%7C%2013-ff2d20.svg)](https://laravel.com)
+[![Laravel](https://img.shields.io/badge/Laravel-12%20%7C%2013-ff2d20.svg)](https://laravel.com)
 [![TOON spec](https://img.shields.io/badge/TOON%20spec-4.1-informational.svg)](https://github.com/toon-format/spec)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -92,7 +92,11 @@ değiştirmek isterseniz config'i yayınlayın:
 php artisan vendor:publish --tag=toon-config
 ```
 
-**Gereksinimler:** PHP 8.3+ ve Laravel 10, 11, 12 veya 13.
+**Gereksinimler:** PHP 8.3+ ve Laravel 12 veya 13.
+
+> Laravel 10 ve 11 güvenlik yaması pencerelerini doldurdu (Şubat 2025 ve Mart
+> 2026). Composer bunları kurmayı reddediyor; desteklemek, uygulamanıza
+> yamalanmamış bir framework çekmek anlamına gelirdi.
 
 ## Hızlı başlangıç
 
@@ -397,12 +401,13 @@ Paket, **resmî `toon-format/spec` fixture suite'ine** karşı doğrulanıyor;
 suite'in çevrimdışı çalışması için `tests/Fixtures/spec/` altına kopyalandı:
 
 ```
-Tests:  778 geçti
+Tests:  875 geçti
         ├─ 538 resmî spec fixture'ı (encode + decode + hata vakaları)
         ├─ spec dönüşüm örnekleri ve geçerli/geçersiz dokümanlar
         ├─ sözde rastgele korpus üzerinde round-trip özellik testleri
         └─ Laravel entegrasyonu
 PHPStan: level 8, sıfır hata
+Kapsama: %96,7
 ```
 
 ```bash

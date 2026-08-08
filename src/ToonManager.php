@@ -246,8 +246,12 @@ class ToonManager extends Toon
     {
         /** @var string $type */
         $type = $this->http['content_type'] ?? 'text/toon';
+        // array_key_exists, ?? degil: config'e acikca null yazan biri charset
+        // parametresini kaldirmak istiyordur, ?? bunu sessizce utf-8'e cevirir.
         /** @var string|null $charset */
-        $charset = $this->http['charset'] ?? 'utf-8';
+        $charset = array_key_exists('charset', $this->http)
+            ? (is_string($this->http['charset']) ? $this->http['charset'] : null)
+            : 'utf-8';
 
         // TOON her zaman UTF-8; charset parametresi bilgi amaçlı ekleniyor (SPEC §17).
         return $charset === null || $charset === '' ? $type : "{$type}; charset={$charset}";

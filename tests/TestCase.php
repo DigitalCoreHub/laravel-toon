@@ -6,6 +6,7 @@ namespace DigitalCoreHub\Toon\Tests;
 
 use DigitalCoreHub\Toon\Facades\Toon;
 use DigitalCoreHub\Toon\ToonServiceProvider;
+use Fruitcake\LaravelDebugbar\ServiceProvider;
 use Orchestra\Testbench\TestCase as Orchestra;
 
 abstract class TestCase extends Orchestra
@@ -15,7 +16,24 @@ abstract class TestCase extends Orchestra
      */
     protected function getPackageProviders($app): array
     {
-        return [ToonServiceProvider::class];
+        $providers = [];
+
+        // Debugbar sadece geliştirme bağımlılığı. Kuruluysa yükleyip
+        // entegrasyonu gerçekten test ediyoruz; yoksa suite yine çalışmalı.
+        if (class_exists(ServiceProvider::class)) {
+            $providers[] = ServiceProvider::class;
+        }
+
+        // Bizimki sonra gelmeli: koleksiyoncu 'debugbar' bağlandıktan sonra
+        // takılıyor (SPEC dışı, tamamen Laravel yaşam döngüsü meselesi).
+        $providers[] = ToonServiceProvider::class;
+
+        return $providers;
+    }
+
+    protected function defineEnvironment($app): void
+    {
+        $app['config']->set('debugbar.enabled', true);
     }
 
     /**

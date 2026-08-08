@@ -40,25 +40,4 @@ final class Obj
     {
         return $object->{$key} ?? null;
     }
-
-    public static function isEmpty(stdClass $object): bool
-    {
-        return get_object_vars($object) === [];
-    }
-
-    /**
-     * Build an object from ordered key/value pairs.
-     *
-     * @param list<array{0: string, 1: mixed}> $entries
-     */
-    public static function fromEntries(array $entries): stdClass
-    {
-        $object = new stdClass;
-
-        foreach ($entries as [$key, $value]) {
-            $object->{$key} = $value;
-        }
-
-        return $object;
-    }
 }

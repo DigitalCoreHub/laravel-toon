@@ -165,4 +165,8 @@ try {
 ### Requirements
 
 - PHP 8.3+ (unchanged)
-- Laravel 10, 11, 12 or 13 (13 is new)
+- **Laravel 12 or 13.** 0.x claimed Laravel 10 and 11, but both are past their
+  security-fix windows (2025-02-04 and 2026-03-12). Composer now refuses to
+  install them at all, so continuing to declare support would only produce a
+  package that cannot be installed — or worse, one that pulls an unpatched
+  framework. Upgrade the framework first, then this package.

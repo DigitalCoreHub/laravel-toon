@@ -61,15 +61,17 @@ final class ToonStyler
      */
     private static function values(string $text): string
     {
-        if ($text === '') {
+        if (trim($text) === '') {
             return $text;
         }
 
-        $leading = str_starts_with($text, ' ') ? ' ' : '';
+        // Girintinin tamamını olduğu gibi taşımak zorundayız: TOON'da boşluk
+        // anlamlı, tek boşluğa indirmek satırları hizasız gösterir.
+        $indent = substr($text, 0, strlen($text) - strlen(ltrim($text, ' ')));
 
-        return $leading.implode(',', array_map(
+        return $indent.implode(',', array_map(
             static fn (string $token): string => self::value($token),
-            explode(',', ltrim($text, ' ')),
+            explode(',', substr($text, strlen($indent))),
         ));
     }
 

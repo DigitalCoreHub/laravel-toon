@@ -5,7 +5,7 @@
 [![Tests](https://github.com/digitalcorehub/laravel-toon/actions/workflows/tests.yml/badge.svg)](https://github.com/digitalcorehub/laravel-toon/actions/workflows/tests.yml)
 [![Latest Version](https://img.shields.io/packagist/v/digitalcorehub/laravel-toon.svg)](https://packagist.org/packages/digitalcorehub/laravel-toon)
 [![PHP](https://img.shields.io/badge/PHP-8.3%20%7C%208.4%20%7C%208.5-777bb4.svg)](https://php.net)
-[![Laravel](https://img.shields.io/badge/Laravel-10%20%7C%2011%20%7C%2012%20%7C%2013-ff2d20.svg)](https://laravel.com)
+[![Laravel](https://img.shields.io/badge/Laravel-12%20%7C%2013-ff2d20.svg)](https://laravel.com)
 [![TOON spec](https://img.shields.io/badge/TOON%20spec-4.1-informational.svg)](https://github.com/toon-format/spec)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -90,7 +90,11 @@ only if you want to change the defaults:
 php artisan vendor:publish --tag=toon-config
 ```
 
-**Requirements:** PHP 8.3+ and Laravel 10, 11, 12 or 13.
+**Requirements:** PHP 8.3+ and Laravel 12 or 13.
+
+> Laravel 10 and 11 are past their security-fix windows (February 2025 and
+> March 2026). Composer refuses to install them, and supporting them here would
+> mean pulling an unpatched framework into your application.
 
 ## Quick start
 
@@ -395,12 +399,13 @@ The package is validated against the **official `toon-format/spec` fixture
 suite**, vendored into `tests/Fixtures/spec/` so the suite runs offline:
 
 ```
-Tests:  778 passed
+Tests:  875 passed
         ├─ 538 official spec fixtures (encode + decode + error cases)
         ├─ spec conversion examples and valid/invalid documents
         ├─ property round-trip tests over a pseudo-random corpus
         └─ Laravel integration
 PHPStan: level 8, no errors
+Coverage: 96.7 %
 ```
 
 ```bash

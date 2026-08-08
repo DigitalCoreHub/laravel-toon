@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace DigitalCoreHub\Toon;
 
-use Barryvdh\Debugbar\LaravelDebugbar;
 use DigitalCoreHub\Toon\Blade\ToonDirective;
 use DigitalCoreHub\Toon\Commands\ToonBenchCommand;
 use DigitalCoreHub\Toon\Commands\ToonDecodeCommand;
@@ -97,7 +96,11 @@ class ToonServiceProvider extends ServiceProvider
             return;
         }
 
-        if (! class_exists(LaravelDebugbar::class) || ! $app->bound('debugbar')) {
+        // Sürüme özel sınıf adı KONTROL ETMİYORUZ. Debugbar v4 paketi
+        // Barryvdh\Debugbar'dan Fruitcake\LaravelDebugbar'a taşıdı; sabit bir
+        // sınıf adına bakan kontrol o sürümde sessizce false döner ve
+        // entegrasyon hiç çalışmaz. Container bağlaması her sürümde 'debugbar'.
+        if (! $app->bound('debugbar')) {
             return;
         }
 

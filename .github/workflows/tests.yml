@@ -21,17 +21,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Laravel 10 and 11 are past their security-fix windows (2025-02-04 and
+        # 2026-03-12), so Composer refuses to install them at all. Supporting
+        # them here would mean forcing an unpatched framework on anyone who
+        # installs this package. See laravel.com/docs/13.x/releases.
         include:
-          # Laravel 10 caps out at PHP 8.3 in practice.
-          - { php: '8.3', laravel: '10.*', testbench: '8.*', dependency-version: prefer-stable }
-          - { php: '8.3', laravel: '11.*', testbench: '9.*', dependency-version: prefer-stable }
-          - { php: '8.4', laravel: '11.*', testbench: '9.*', dependency-version: prefer-stable }
           - { php: '8.3', laravel: '12.*', testbench: '10.*', dependency-version: prefer-stable }
           - { php: '8.4', laravel: '12.*', testbench: '10.*', dependency-version: prefer-stable }
+          - { php: '8.5', laravel: '12.*', testbench: '10.*', dependency-version: prefer-stable }
+          - { php: '8.3', laravel: '13.*', testbench: '11.*', dependency-version: prefer-stable }
           - { php: '8.4', laravel: '13.*', testbench: '11.*', dependency-version: prefer-stable }
           - { php: '8.5', laravel: '13.*', testbench: '11.*', dependency-version: prefer-stable }
           # Guards against silently depending on a newer patch than we declare.
-          - { php: '8.3', laravel: '10.*', testbench: '8.*', dependency-version: prefer-lowest }
+          - { php: '8.3', laravel: '12.*', testbench: '10.*', dependency-version: prefer-lowest }
 
     steps:
       - uses: actions/checkout@v7
@@ -52,6 +54,10 @@ jobs:
 
       - name: Install dependencies
         run: |
+          # Static analysis has its own workflow on a single Laravel version.
+          # Keeping larastan out of the matrix avoids resolving its framework
+          # constraints against every row for no benefit.
+          composer remove --dev larastan/larastan phpstan/phpstan --no-update
           composer require --no-interaction --no-update \
             "illuminate/support:${{ matrix.laravel }}" \
             "illuminate/console:${{ matrix.laravel }}" \
@@ -82,4 +88,4 @@ jobs:
         run: composer install --prefer-dist --no-interaction
 
       - name: Run tests with coverage
-        run: vendor/bin/pest --coverage --min=90
+        run: vendor/bin/pest --coverage --min=95

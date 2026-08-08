@@ -19,7 +19,7 @@ composer analyse   # PHPStan level 8, must be clean
 composer test      # the full Pest suite
 ```
 
-CI runs the same three across Laravel 10–13 on PHP 8.3–8.5, plus a
+CI runs the same three across Laravel 12–13 on PHP 8.3–8.5, plus a
 `prefer-lowest` dependency resolution. Please do not commit a `composer.lock`.
 
 ## Rules that matter here
